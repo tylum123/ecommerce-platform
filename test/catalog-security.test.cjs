@@ -105,8 +105,10 @@ test('PostgreSQL home omits synthetic category sales and clinic sections', () =>
   assert.doesNotMatch(legacy,/href="\/booking"|href="\/dich-vu\/|href="\/clinic"|Nari Clinic/);
 });
 
-test('public publication filter excludes demo/unverified references; nonowner runtime gets catalog only', { skip: !process.env.NARI_TEST_PGLITE_PATH }, async () => {
-  const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+const { PGLITE_PATH, loadPglite } = require('./pglite-helper.cjs');
+
+test('public publication filter excludes demo/unverified references; nonowner runtime gets catalog only', { skip: !PGLITE_PATH }, async () => {
+  const PGlite = loadPglite();
   const pg = new PGlite();
   const sqlFile = name => fs.readFileSync(path.join(__dirname, '../db/migrations', name), 'utf8');
   try {

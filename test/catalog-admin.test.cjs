@@ -75,8 +75,10 @@ test('product API reports stale writes as 409 and keeps raw persistence errors p
   assert.equal(calls, 3);
 });
 
-test('admin PostgreSQL slice persists fields, images, hide/restore and banners with conflicts and rollback', { skip: !process.env.NARI_TEST_PGLITE_PATH }, async () => {
-  const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+const { PGLITE_PATH, loadPglite } = require('./pglite-helper.cjs');
+
+test('admin PostgreSQL slice persists fields, images, hide/restore and banners with conflicts and rollback', { skip: !PGLITE_PATH }, async () => {
+  const PGlite = loadPglite();
   const pg = new PGlite();
   try {
     await pg.exec(fs.readFileSync(path.join(__dirname, '../db/migrations/202611160001_catalog_inventory.sql'), 'utf8'));

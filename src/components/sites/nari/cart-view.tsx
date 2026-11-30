@@ -1,12 +1,13 @@
 "use client";
 
-import { useSyncExternalStore, useState } from "react";
+import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ShoppingCart, ChevronLeft, ShieldCheck, Trash2, Truck } from "lucide-react";
+import { ShoppingCart, ChevronLeft, Trash2, Truck } from "lucide-react";
 import { money, findCatalogProduct } from "@/lib/catalog";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 import { FREE_SHIPPING_THRESHOLD, readCart, saveCart } from "@/lib/cart";
+import { calculateShippingFee } from "@/lib/shipping-policy";
 import { getNewArrivals } from "@/lib/new-arrivals";
 import { Footer } from "@/components/sites/nari/footer";
 import { NariHomeLogo } from "@/components/sites/nari/nari-home-logo";
@@ -35,10 +36,9 @@ export interface CartRowItem {
   };
 }
 
-export function CartView({ checkout = false, liveCatalog }: { checkout?: boolean; liveCatalog?: LiveCatalogOverridesState }) {
+export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesState }) {
   const cartSnapshot = useSyncExternalStore(subscribe, snapshot, () => "[]");
   const items = cartSnapshot === "[]" ? [] : readCart();
-  const [placed, setPlaced] = useState(false);
 
   // Resolve cart items across catalog (core, categories, deals, bestsellers, brands) and new arrivals
   const rows: CartRowItem[] = items.flatMap(item => {
@@ -96,6 +96,8 @@ export function CartView({ checkout = false, liveCatalog }: { checkout?: boolean
     (sum, row) => sum + (row.product.unavailable ? 0 : row.product.price * row.quantity),
     0,
   );
+  const shippingFee = rows.length > 0 && total > 0 ? calculateShippingFee(total, "NariNow 2H") : 0;
+  const grandTotal = total + shippingFee;
 
   const update = (slug: string, quantity: number) => {
     const next =
@@ -113,7 +115,7 @@ export function CartView({ checkout = false, liveCatalog }: { checkout?: boolean
             <NariHomeLogo theme="light" compact={true} />
           </Link>
           <div>
-            <ShoppingCart /> {checkout ? "THÔNG TIN ĐẶT HÀNG" : "GIỎ HÀNG"}
+            <ShoppingCart /> GIỎ HÀNG
           </div>
           <Link href="/">Tiếp tục mua sắm</Link>
         </div>
@@ -122,55 +124,21 @@ export function CartView({ checkout = false, liveCatalog }: { checkout?: boolean
       <main className="wrap cart-page">
         <div className="breadcrumbs">
           <Link href="/">Trang chủ</Link> › <Link href="/gio-hang">Giỏ hàng</Link>
-          {checkout && " › Thanh toán"}
         </div>
 
-        {placed ? (
+        <h1>
+          Giỏ hàng của bạn <small>({rows.length} sản phẩm)</small>
+        </h1>
+
+        {!rows.length ? (
           <section className="cart-empty">
-            <ShieldCheck size={45} />
-            <h1>Đã hoàn tất giao diện đặt hàng mẫu</h1>
-            <p>Không có đơn hàng hoặc thanh toán thật nào được tạo.</p>
-            <Link href="/">Tiếp tục mua sắm</Link>
+            <ShoppingCart size={52} />
+            <p>Giỏ hàng của bạn đang trống</p>
+            <Link href="/">TIẾP TỤC MUA SẮM</Link>
           </section>
         ) : (
-          <>
-            <h1>
-              {checkout ? "Thông tin đặt hàng" : "Giỏ hàng của bạn"}{" "}
-              <small>({rows.length} sản phẩm)</small>
-            </h1>
-
-            {!rows.length ? (
-              <section className="cart-empty">
-                <ShoppingCart size={52} />
-                <p>Giỏ hàng của bạn đang trống</p>
-                <Link href="/">TIẾP TỤC MUA SẮM</Link>
-              </section>
-            ) : (
-              <div className="cart-layout">
-                <div>
-                  {checkout && (
-                    <section className="cart-box checkout-form">
-                      <h2>Thông tin nhận hàng</h2>
-                      <label>
-                        Họ và tên
-                        <input placeholder="Nhập họ và tên" />
-                      </label>
-                      <label>
-                        Số điện thoại
-                        <input type="tel" placeholder="Nhập số điện thoại" />
-                      </label>
-                      <label>
-                        Địa chỉ nhận hàng
-                        <input placeholder="Nhập địa chỉ nhận hàng" />
-                      </label>
-                      <label>
-                        Ghi chú
-                        <textarea placeholder="Ghi chú cho đơn hàng" />
-                      </label>
-                      <h2>Phương thức thanh toán</h2>
-                      <p>◉ Thanh toán khi nhận hàng (mẫu)</p>
-                    </section>
-                  )}
+          <div className="cart-layout">
+            <div>
 
                   <section className="cart-box">
                     <div className="cart-box-heading">
@@ -286,29 +254,21 @@ export function CartView({ checkout = false, liveCatalog }: { checkout?: boolean
                     <b>{money(total)}</b>
                   </div>
                   <div>
-                    <span>Phí vận chuyển</span>
-                    <span>{total >= FREE_SHIPPING_THRESHOLD ? "Miễn phí (NariNow 2H)" : money(25000)}</span>
+                    <span>Phí vận chuyển (tạm tính)</span>
+                    <span>{shippingFee === 0 ? "Miễn phí (NariNow 2H)" : money(shippingFee)}</span>
                   </div>
                   <hr />
                   <div>
                     <strong>Tổng cộng</strong>
-                    <strong>{money(total)}</strong>
+                    <strong>{money(grandTotal)}</strong>
                   </div>
                   <p>Giá bán và tồn kho được xác thực trực tiếp trên máy chủ tại bước thanh toán.</p>
-                  {checkout ? (
-                    <button type="button" onClick={() => setPlaced(true)}>
-                      HOÀN TẤT ĐẶT HÀNG MẪU
-                    </button>
-                  ) : (
-                    <Link className="checkout-button" href="/thanh-toan">
-                      TIẾN HÀNH ĐẶT HÀNG
-                    </Link>
-                  )}
+                  <Link className="checkout-button" href="/thanh-toan">
+                    TIẾN HÀNH ĐẶT HÀNG
+                  </Link>
                 </aside>
               </div>
             )}
-          </>
-        )}
       </main>
 
       <Footer />

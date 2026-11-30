@@ -34,9 +34,8 @@ const ROLE_GRANTS: Record<AuthRole, readonly string[]> = {
   admin: [], // Highest role; covers future modules without manually adding grants.
   store_manager: ["orders:read", "orders:write", "inventory:read", "staff:read", "users:read", "reports:branch"],
   warehouse_staff: ["inventory:read", "inventory:write", "orders:read", "orders:pack", "shipping:dispatch"],
-  clinic_doctor: ["clinic:appointments", "clinic:treatments", "clinic:prescriptions"],
   cs_agent: ["orders:read", "orders:support", "users:read", "tickets:manage"],
-  customer: ["portal:profile", "portal:orders", "portal:bookings", "portal:address"],
+  customer: ["portal:profile", "portal:orders", "portal:address"],
 };
 
 /** Return server-authoritative permission codes for a provisioned role. */

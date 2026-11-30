@@ -1,5 +1,12 @@
 # Tiến độ dự án E-Commerce Platform (Nari Home) & Quản Trị Doanh Nghiệp
 
+## Checkpoint 30/11/2026 (Wave P0 Hoàn Tất — ACID Kho/Webhook, Checkout/SEO Hardening & 111/111 Test PGlite)
+
+- **ACID Tồn kho & Webhook:** Bắt buộc `branchId` khi đặt đơn, trừ `total_stock` + `reserved_stock` khi `delivered`, hoàn/nhập kho khi `returned` hoặc webhook `refunded`, chuẩn hóa `inventory_movements` về `available_stock`, vá CRLF `eventId`/`orderCode`.
+- **Checkout, Cart, SEO & API:** Thống nhất `src/lib/shipping-policy.ts` (`NariNow 2H >= 90k`, `Tiêu chuẩn >= 249k`), gỡ option `"online"` bị treo & form đặt hàng mẫu chết ở `cart-view.tsx`, sửa tổng tiền giỏ hàng, bỏ rating giả `4.9 / 120` ở `seo-engine.ts`, ẩn raw error ở `/api/deals` & `/api/bestsellers`, thêm body-cap `413` cho `/api/cart/quote` và Hyperdrive fallback cho `/api/stores`.
+- **Dọn Clinic & 100% Test PGlite:** Gỡ vai trò `clinic_doctor`, sửa `verify-staff-workspaces.mjs` (`15/15 PASS`), `verify-access-boundaries.mjs`, `.github/workflows/ci.yml`, cài `@electric-sql/pglite` làm `devDependency` và thêm `test/wave-p0-hardening.test.cjs`.
+- **Kiểm chứng:** `node --test test/*.mjs test/*.cjs` (**111 pass, 0 fail, 0 skipped**), `npm run typecheck` (`0` lỗi), `npm run lint` (`0` lỗi).
+
 ## Checkpoint 30/11/2026 (Khắc phục Rò rỉ Bảo mật, Kiểm toán CodeGraph 4 Subagent & Lộ trình BA)
 
 - **Bảo mật & Git Forensics:** Quét toàn bộ 874 Git blobs xác nhận **0 secret production live** từ `.env` hoặc `temp/nari-admin-access.json` bị lọt vào Git. Đã gỡ sạch cặp email/password demo, `DEMO_AUTH_ACCOUNTS` (`src/lib/auth.ts`), hardcoded DB/session secret (`docker-compose.yml`), literal token fixture (`test/ops-cli.test.mjs`) và Admin PII/ID trong docs (`git grep` = 0 match).

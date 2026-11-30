@@ -66,7 +66,10 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
     const accessPolicy = loadTs("src/lib/server/access-policy.ts");
     const boundedBody = loadTs("src/lib/server/bounded-request-body.ts");
     const erpTypes = loadTs("src/lib/erp-types.ts");
-    const orderService = loadTs("src/lib/server/postgres-order-service.ts");
+    const shippingPolicy = loadTs("src/lib/shipping-policy.ts");
+    const orderService = loadTs("src/lib/server/postgres-order-service.ts", {
+      "@/lib/shipping-policy": shippingPolicy,
+    });
     const erpService = loadTs("src/lib/server/postgres-erp-service.ts", {
       "@/lib/erp-types": erpTypes,
       "@/lib/server/access-policy": accessPolicy,
@@ -272,7 +275,10 @@ test("Admin Orders & Inventory routes enforce branch scope, orders:pack boundary
     const accessPolicy = loadTs("src/lib/server/access-policy.ts");
     const boundedBody = loadTs("src/lib/server/bounded-request-body.ts");
     const erpTypes = loadTs("src/lib/erp-types.ts");
-    const orderService = loadTs("src/lib/server/postgres-order-service.ts");
+    const shippingPolicy = loadTs("src/lib/shipping-policy.ts");
+    const orderService = loadTs("src/lib/server/postgres-order-service.ts", {
+      "@/lib/shipping-policy": shippingPolicy,
+    });
     const erpService = loadTs("src/lib/server/postgres-erp-service.ts", {
       "@/lib/erp-types": erpTypes,
       "@/lib/server/access-policy": accessPolicy,
@@ -402,11 +408,13 @@ test("Admin Orders & Inventory routes enforce branch scope, orders:pack boundary
   }
 });
 
+const { PGLITE_PATH, loadPglite } = require("./pglite-helper.cjs");
+
 test(
   "PGlite integration: postgres-erp-service reads/mutates customers, orders, KPIs, and branch inventory under nari_catalog_runtime",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
-    const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+    const PGlite = loadPglite();
     const pg = new PGlite();
     const sqlFile = (name) => fs.readFileSync(path.join(__dirname, "../db/migrations", name), "utf8");
 
@@ -451,7 +459,10 @@ test(
 
       const accessPolicy = loadTs("src/lib/server/access-policy.ts");
       const erpTypes = loadTs("src/lib/erp-types.ts");
-      const orderService = loadTs("src/lib/server/postgres-order-service.ts");
+      const shippingPolicy = loadTs("src/lib/shipping-policy.ts");
+      const orderService = loadTs("src/lib/server/postgres-order-service.ts", {
+        "@/lib/shipping-policy": shippingPolicy,
+      });
       const erpService = loadTs("src/lib/server/postgres-erp-service.ts", {
         "@/lib/erp-types": erpTypes,
         "@/lib/server/access-policy": accessPolicy,

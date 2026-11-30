@@ -15,7 +15,7 @@ export interface UserRecord {
   createdAt: string;
 }
 
-export type StaffRole = "admin" | "store_manager" | "warehouse_staff" | "clinic_doctor" | "cs_agent";
+export type StaffRole = "admin" | "store_manager" | "warehouse_staff" | "cs_agent";
 export type StaffStatus = "active" | "on_leave" | "inactive";
 
 export interface StaffRecord {
@@ -153,7 +153,6 @@ export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
   admin: "Quản Trị Viên Hệ Thống",
   store_manager: "Quản Lý Cửa Hàng",
   warehouse_staff: "Nhân Viên Quản Lý Kho",
-  clinic_doctor: "Bác Sĩ Da Liễu Nari Clinic & Spa",
   cs_agent: "Chuyên Viên Chăm Sóc Khách Hàng",
 };
 
@@ -161,7 +160,6 @@ export const STAFF_DEPARTMENTS: Record<StaffRole, string> = {
   admin: "Ban Điều Hành",
   store_manager: "Vận Hành Cửa Hàng",
   warehouse_staff: "Kho Vận & Giao Nhận",
-  clinic_doctor: "Nari Clinic & Spa",
   cs_agent: "Chăm Sóc Khách Hàng",
 };
 

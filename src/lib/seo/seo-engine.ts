@@ -149,8 +149,15 @@ export function generateProductJsonLd(
   product: ProductJsonLdInput | ProductSummary
 ): Record<string, unknown> {
   const priceNumber = typeof product.price === "number" ? product.price : 0;
-  const ratingValue = (product as ProductJsonLdInput).rating ?? 4.9;
-  const reviewCount = (product as ProductJsonLdInput).reviewCount ?? 120;
+  const rawRating = (product as ProductJsonLdInput).rating;
+  const rawReviewCount = (product as ProductJsonLdInput).reviewCount;
+  const hasVerifiedRating =
+    typeof rawRating === "number" &&
+    Number.isFinite(rawRating) &&
+    rawRating > 0 &&
+    typeof rawReviewCount === "number" &&
+    Number.isInteger(rawReviewCount) &&
+    rawReviewCount > 0;
   const canonicalUrl = `${SITE_ORIGIN}/san-pham/${product.slug}`;
   const skuCode =
     product.sku ||
@@ -170,13 +177,17 @@ export function generateProductJsonLd(
       "@type": "Brand",
       name: product.brand || "Nari Home",
     },
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue,
-      reviewCount,
-      bestRating: "5",
-      worstRating: "1",
-    },
+    ...(hasVerifiedRating
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: rawRating,
+            reviewCount: rawReviewCount,
+            bestRating: "5",
+            worstRating: "1",
+          },
+        }
+      : {}),
     offers: {
       "@type": "Offer",
       url: canonicalUrl,

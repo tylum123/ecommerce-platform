@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getPostgresDatabase } from "@/lib/server/postgres-database";
+import { getPostgresDatabase, hasPostgresDatabaseConfig } from "@/lib/server/postgres-database";
 import { listPostgresBranches } from "@/lib/server/postgres-branch-service";
 import { getStoreCities, getStoreDistricts } from "@/lib/support-stores";
 
@@ -14,7 +14,11 @@ export async function GET(request: Request) {
     const district = searchParams.get("district") || undefined;
     const query = searchParams.get("q") || searchParams.get("query") || undefined;
 
-    if (!process.env.NARI_POSTGRES_URL?.trim()) {
+    const configured =
+      typeof hasPostgresDatabaseConfig === "function"
+        ? hasPostgresDatabaseConfig()
+        : Boolean(process.env.NARI_POSTGRES_URL?.trim());
+    if (!configured) {
       return NextResponse.json({
         ok: true,
         source: "empty",

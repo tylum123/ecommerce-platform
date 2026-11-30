@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
+const { PGLITE_PATH, loadPglite } = require("./pglite-helper.cjs");
 
 function loadTs(relativePath, stubs = {}) {
   const fullPath = path.join(__dirname, "..", relativePath);
@@ -60,7 +61,7 @@ function createPgliteAdapter(pg) {
 }
 
 async function setupPgliteOrdersDb() {
-  const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+  const PGlite = loadPglite();
   const pg = new PGlite();
 
   await pg.exec(`
@@ -115,14 +116,29 @@ async function setupPgliteOrdersDb() {
   return { pg, db: createPgliteAdapter(pg) };
 }
 
-const orderService = loadTs("src/lib/server/postgres-order-service.ts");
+const shippingPolicy = loadTs("src/lib/shipping-policy.ts");
+const orderService = loadTs("src/lib/server/postgres-order-service.ts", {
+  "@/lib/shipping-policy": shippingPolicy,
+});
 
 test(
-  "server-side pricing ignores tampered client prices and filters demo catalog records",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  "server-side pricing ignores tampered client prices, requires branchId, and filters demo catalog records",
+  { skip: !PGLITE_PATH },
   async () => {
     const { pg, db } = await setupPgliteOrdersDb();
     try {
+      await assert.rejects(
+        () =>
+          orderService.createPostgresOrder(db, {
+            idempotencyKey: "idem-missing-branch-001",
+            recipientName: "Nguyen Minh Anh",
+            recipientPhone: "0912345678",
+            shippingAddress: "45 Nguyen Hue, Quan 1",
+            items: [{ sku: "NARI-001", quantity: 1 }],
+          }),
+        (err) => err instanceof orderService.OrderInputError && err.status === 400 && err.code === "ORDER_BRANCH_REQUIRED",
+      );
+
       const result = await orderService.createPostgresOrder(db, {
         idempotencyKey: "idem-price-check-001",
         branchId: "branch-hcm-01",
@@ -144,6 +160,7 @@ test(
 
       const lowTotalResult = await orderService.createPostgresOrder(db, {
         idempotencyKey: "idem-price-check-002",
+        branchId: "branch-hcm-01",
         recipientName: "Nguyen Minh Anh",
         recipientPhone: "0912345678",
         shippingAddress: "45 Nguyen Hue, Quan 1",
@@ -159,6 +176,7 @@ test(
         () =>
           orderService.createPostgresOrder(db, {
             idempotencyKey: "idem-demo-product-001",
+            branchId: "branch-hcm-01",
             recipientName: "Nguyen Minh Anh",
             recipientPhone: "0912345678",
             shippingAddress: "45 Nguyen Hue, Quan 1",
@@ -187,7 +205,7 @@ test(
 
 test(
   "duplicate Idempotency-Key replays identical order without double-reserving stock",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
     const { pg, db } = await setupPgliteOrdersDb();
     try {
@@ -231,7 +249,7 @@ test(
 
 test(
   "insufficient stock throws ORDER_INSUFFICIENT_STOCK (409) and rolls back the entire transaction",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
     const { pg, db } = await setupPgliteOrdersDb();
     try {
@@ -279,7 +297,7 @@ test(
 
 test(
   "cancelling order transitions with optimistic version check, restores reserved_stock, and appends movement",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
     const { pg, db } = await setupPgliteOrdersDb();
     try {
@@ -390,12 +408,13 @@ test(
 
 test(
   "lookupPostgresOrder requires matching orderCode and recipientPhone",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
     const { pg, db } = await setupPgliteOrdersDb();
     try {
       const created = await orderService.createPostgresOrder(db, {
         idempotencyKey: "idem-lookup-check-001",
+        branchId: "branch-hcm-01",
         recipientName: "Vo Thuy Tien",
         recipientPhone: "0911223344",
         shippingAddress: "12 Pasteur, Quan 1",
@@ -456,14 +475,45 @@ test("orders route enforces disabled boundary and enabled origin/idempotency/loo
     };
     const disabledPost = await route.POST(disabledPostReq);
     assert.equal(disabledPost.status, 503);
+  } finally {
+    if (prevEnabled === undefined) delete process.env.NARI_ORDERS_ENABLED;
+    else process.env.NARI_ORDERS_ENABLED = prevEnabled;
+    if (prevOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = prevOrigin;
+  }
+});
 
-    if (!process.env.NARI_TEST_PGLITE_PATH) return;
+test(
+  "orders route enforces enabled origin/idempotency/lookup/cancel contract against PostgreSQL",
+  { skip: !PGLITE_PATH },
+  async () => {
+    const prevEnabled = process.env.NARI_ORDERS_ENABLED;
+    const prevOrigin = process.env.APP_ORIGIN;
 
-    const { pg, db } = await setupPgliteOrdersDb();
-    activeDb = db;
     try {
-      process.env.NARI_ORDERS_ENABLED = "true";
-      process.env.APP_ORIGIN = "https://narihome.vn";
+      const accessPolicy = loadTs("src/lib/server/access-policy.ts");
+      const supabasePrincipal = loadTs("src/lib/server/supabase-principal.ts");
+      const boundedBody = loadTs("src/lib/server/bounded-request-body.ts", { "server-only": {} });
+
+      let activeDb = null;
+      const route = loadTs("src/app/api/orders/route.ts", {
+        "next/server": { NextResponse: Response },
+        "@/lib/server/access-policy": accessPolicy,
+        "@/lib/server/supabase-principal": supabasePrincipal,
+        "@/lib/server/bounded-request-body": boundedBody,
+        "@/lib/server/postgres-order-service": orderService,
+        "@/lib/server/postgres-database": {
+          getPostgresDatabase() {
+            return activeDb;
+          },
+        },
+      });
+
+      const { pg, db } = await setupPgliteOrdersDb();
+      activeDb = db;
+      try {
+        process.env.NARI_ORDERS_ENABLED = "true";
+        process.env.APP_ORIGIN = "https://narihome.vn";
 
       // 2. Bad origin rejected with 403
       const badOriginRes = await route.POST(
@@ -635,3 +685,65 @@ test("orders route enforces disabled boundary and enabled origin/idempotency/loo
     else process.env.APP_ORIGIN = prevOrigin;
   }
 });
+
+test(
+  "delivered commits total_stock and reserved_stock; returned restores stock from both shipping and delivered states",
+  { skip: !PGLITE_PATH },
+  async () => {
+    const { pg, db } = await setupPgliteOrdersDb();
+    try {
+      // Order 1: pending -> confirmed -> packing -> shipping -> delivered -> returned
+      const o1 = await orderService.createPostgresOrder(db, {
+        idempotencyKey: "idem-deliver-return-001",
+        branchId: "branch-hcm-01",
+        recipientName: "Tran Van Giao",
+        recipientPhone: "0912345678",
+        shippingAddress: "12 Le Loi, Quan 1",
+        items: [{ sku: "NARI-001", quantity: 3 }],
+      });
+
+      let bal = await pg.query(
+        "SELECT total_stock, reserved_stock, available_stock FROM nari_catalog.inventory_balances WHERE branch_id = 'branch-hcm-01' AND product_id = 'prod-1'",
+      );
+      assert.deepEqual(bal.rows[0], { total_stock: 10, reserved_stock: 3, available_stock: 7 });
+
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o1.order.id, expectedVersion: 1, toStatus: "confirmed", actorId: "admin" });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o1.order.id, expectedVersion: 2, toStatus: "packing", actorId: "wh" });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o1.order.id, expectedVersion: 3, toStatus: "shipping", actorId: "wh" });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o1.order.id, expectedVersion: 4, toStatus: "delivered", actorId: "admin" });
+
+      bal = await pg.query(
+        "SELECT total_stock, reserved_stock, available_stock FROM nari_catalog.inventory_balances WHERE branch_id = 'branch-hcm-01' AND product_id = 'prod-1'",
+      );
+      assert.deepEqual(bal.rows[0], { total_stock: 7, reserved_stock: 0, available_stock: 7 });
+
+      // Return after delivery restocks total_stock back to 10
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o1.order.id, expectedVersion: 5, toStatus: "returned", actorId: "admin" });
+      bal = await pg.query(
+        "SELECT total_stock, reserved_stock, available_stock FROM nari_catalog.inventory_balances WHERE branch_id = 'branch-hcm-01' AND product_id = 'prod-1'",
+      );
+      assert.deepEqual(bal.rows[0], { total_stock: 10, reserved_stock: 0, available_stock: 10 });
+
+      // Order 2: pending -> confirmed -> packing -> shipping -> returned (failed delivery releases reserved_stock)
+      const o2 = await orderService.createPostgresOrder(db, {
+        idempotencyKey: "idem-ship-return-002",
+        branchId: "branch-hcm-01",
+        recipientName: "Le Thi Hoan",
+        recipientPhone: "0912345679",
+        shippingAddress: "34 Nguyen Trai, Quan 1",
+        items: [{ sku: "NARI-001", quantity: 4 }],
+      });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o2.order.id, expectedVersion: 1, toStatus: "confirmed", actorId: "admin" });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o2.order.id, expectedVersion: 2, toStatus: "packing", actorId: "wh" });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o2.order.id, expectedVersion: 3, toStatus: "shipping", actorId: "wh" });
+      await orderService.transitionPostgresOrderStatus(db, { orderId: o2.order.id, expectedVersion: 4, toStatus: "returned", actorId: "admin" });
+
+      bal = await pg.query(
+        "SELECT total_stock, reserved_stock, available_stock FROM nari_catalog.inventory_balances WHERE branch_id = 'branch-hcm-01' AND product_id = 'prod-1'",
+      );
+      assert.deepEqual(bal.rows[0], { total_stock: 10, reserved_stock: 0, available_stock: 10 });
+    } finally {
+      await pg.close();
+    }
+  },
+);

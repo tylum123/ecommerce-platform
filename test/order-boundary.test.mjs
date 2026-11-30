@@ -23,6 +23,9 @@ test("unfinished order endpoints reject requests before accessing data", async (
   const post = new Request("http://localhost/api/orders", { method: "POST" });
   post.json = () => { throw new Error("Unexpected body access"); };
   assert.equal((await module.exports.POST(post)).status, 503);
+  const patch = new Request("http://localhost/api/orders", { method: "PATCH" });
+  patch.json = () => { throw new Error("Unexpected body access"); };
+  assert.equal((await module.exports.PATCH(patch)).status, 503);
 });
 
 test("unverified payment webhook cannot change order state", async () => {

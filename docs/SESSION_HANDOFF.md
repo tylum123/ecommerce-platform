@@ -1,5 +1,25 @@
 # Session handoff — Hasaki clone
 
+## Checkpoint 30/11/2026 (Wave P0 Hoàn Tất — ACID Inventory Lifecycle, Checkout/Cart/SEO Hardening & 111/111 PGlite CI Tests)
+
+- **Vòng đời tồn kho ACID & Payment Webhook (`src/lib/server/postgres-order-service.ts`, `postgres-payment-webhook-service.ts`, `postgres-erp-service.ts`):**
+  - Bắt buộc `branchId` khi tạo đơn (`ORDER_BRANCH_REQUIRED` HTTP `400`, chặn bỏ qua giữ kho).
+  - Bổ sung `commitDeliveredBranchInventory()` khi đơn chuyển `delivered` (trừ đồng thời `total_stock` và `reserved_stock` trong transaction `FOR NO KEY UPDATE`), `restockReturnedBranchInventory()` khi đơn `delivered → returned`, và `releaseBranchInventory()` khi đơn `shipping → returned` (không còn kẹt `reserved_stock` vĩnh viễn).
+  - Chuẩn hóa `adjustPostgresAdminInventoryStock()` ghi `available_stock` vào `inventory_movements.{previous_stock, new_stock}` đồng bộ 100% với các movement đơn hàng.
+  - Vá `processPostgresPaymentWebhook()`: kiểm tra CRLF trước `.trim()` trên `eventId`/`orderCode`, và khi nhận `"refunded"` sẽ tự động chuyển trạng thái đơn (`cancelled`/`returned`) kèm hoàn/nhập lại tồn kho nguyên tử (không double-release nếu đơn đã hủy/hoàn trước đó).
+- **Checkout, Cart, Shipping Policy, SEO & API Hardening:**
+  - Tách nguồn quy tắc vận chuyển duy nhất [`src/lib/shipping-policy.ts`](src/lib/shipping-policy.ts) (`NariNow 2H` miễn phí từ `90.000 ₫`, `Tiêu chuẩn` miễn phí toàn quốc từ `249.000 ₫`), áp dụng thống nhất tại `postgres-order-service.ts`, `/api/cart/quote`, `checkout-view.tsx`, `cart-view.tsx`.
+  - Gỡ tùy chọn thanh toán `"online"` bị treo khỏi `checkout-view.tsx` (giữ COD & VietQR; đánh dấu `vnpay`/`momo` `isAvailable: false` trong `/api/cart/quote`), sửa tổng tiền thiếu phí ship & gỡ form đặt hàng mẫu chết trong `cart-view.tsx`, gắn `readBoundedRequestBody` (`64KB` → `413`) cho `/api/cart/quote`.
+  - Gỡ `aggregateRating` bịa (`4.9 / 120`) trong [`src/lib/seo/seo-engine.ts`](src/lib/seo/seo-engine.ts), ẩn raw `error.message` ở `/api/deals` & `/api/bestsellers` (`503`), cập nhật fallback tên TK VietQR sang `CONG TY CO PHAN MY PHAM NARI HOME`, và hỗ trợ Hyperdrive fallback (`hasPostgresDatabaseConfig()`) ở `/api/stores` & `postgres-branch-service.ts`.
+- **Dọn tàn dư Clinic, Sửa CI & Bật 100% PGlite ACID Tests:**
+  - Gỡ quyền `clinic_doctor` & `portal:bookings` khỏi `auth.ts`, `erp-types.ts`, `access-policy.ts`, `supabase-principal.ts`, `postgres-erp-service.ts`; sửa [`scripts/verify-staff-workspaces.mjs`](scripts/verify-staff-workspaces.mjs) (`15/15 PASS`), [`scripts/verify-access-boundaries.mjs`](scripts/verify-access-boundaries.mjs), và [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (gỡ `postgres-clinic-booking.test.cjs` đã xóa).
+  - Cài `@electric-sql/pglite` làm `devDependency` + tạo [`test/pglite-helper.cjs`](test/pglite-helper.cjs), tách nhánh early-return ẩn trong `test/postgres-orders.test.cjs`, viết mới [`test/wave-p0-hardening.test.cjs`](test/wave-p0-hardening.test.cjs) và khôi phục assertion thật cho `test/test-campaigns-location.mjs`.
+- **Kiểm chứng tổng thể:**
+  - `node --test test/*.mjs test/*.cjs`: **`111` passed, `0` failed, `0` skipped** (toàn bộ bài test PGlite ACID/RLS chạy thật thành công).
+  - `node scripts/verify-staff-workspaces.mjs`: **PASS** (`15` checks).
+  - `npm run typecheck`: **PASS** (`0` errors).
+  - `npm run lint`: **PASS** (`0` errors, `0` warnings).
+
 ## Checkpoint 30/11/2026 (Security Leak Remediation, CodeGraph Multi-Agent Audit & BA Roadmap)
 
 - **Điều tra & Khắc phục rò rỉ Email/Password trên GitHub (HEAD đã sạch):**

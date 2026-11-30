@@ -2,7 +2,7 @@
   "name": "ecommerce-platform",
   "version": "1.0.0",
   "private": true,
-  "description": "White-label O2O E-Commerce & Clinic Booking Platform",
+  "description": "Nari Home — Pure E-Commerce Platform",
   "author": "JCodesMore",
   "license": "MIT",
   "repository": {
@@ -61,6 +61,7 @@
   },
   "devDependencies": {
     "@colbymchenry/codegraph": "1.6.2",
+    "@electric-sql/pglite": "^0.6.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^24",
     "@types/pg": "8.23.1",

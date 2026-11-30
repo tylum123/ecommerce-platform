@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 const base = process.env.NARI_TEST_URL || "http://127.0.0.1:3035";
-const privatePaths = ["/api/admin/users", "/api/admin/staff", "/api/admin/orders", "/api/admin/inventory", "/api/admin/seo", "/api/orders", "/api/bookings", "/api/mcp", "/api/codegraph"];
+const privatePaths = ["/api/admin/users", "/api/admin/staff", "/api/admin/orders", "/api/admin/inventory", "/api/admin/seo", "/api/orders", "/api/mcp", "/api/codegraph"];
 for (const path of privatePaths) {
   const response = await fetch(`${base}${path}`);
   assert.ok([401, 403, 503].includes(response.status), `${path}: guest received ${response.status}`);
@@ -13,7 +13,7 @@ for (const path of ["/quan-tri", "/khach-hang/tai-khoan"]) {
   assert.ok(response.headers.get("location")?.includes("/dang-nhap"));
   console.log(`PASS private page redirected ${path}`);
 }
-for (const path of ["/api/auth", "/api/orders", "/api/bookings"]) {
+for (const path of ["/api/auth", "/api/orders"]) {
   const response = await fetch(`${base}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

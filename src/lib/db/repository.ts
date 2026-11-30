@@ -25,7 +25,7 @@ export function generateVietQrPaymentDetails(params: {
 }): VietQrDetails {
   const bankId = params.bankId || process.env.VIETQR_BANK_ID || "MB";
   const accountNo = params.accountNo || process.env.VIETQR_ACCOUNT_NO || "0901234567";
-  const accountName = params.accountName || process.env.VIETQR_ACCOUNT_NAME || "CONG TY CO PHAN NARI HOME BEAUTY AND CLINIC";
+  const accountName = params.accountName || process.env.VIETQR_ACCOUNT_NAME || "CONG TY CO PHAN MY PHAM NARI HOME";
   const template = process.env.VIETQR_TEMPLATE || "compact2";
 
   const addInfo = encodeURIComponent(`Thanh toan don hang ${params.orderCode}`);

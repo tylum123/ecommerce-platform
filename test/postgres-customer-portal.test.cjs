@@ -409,11 +409,13 @@ test("/api/auth/register, /api/auth/recovery, and /auth/callback enforce CSRF, r
   }
 });
 
+const { PGLITE_PATH, loadPglite } = require("./pglite-helper.cjs");
+
 test(
   "PGlite integration: postgres-customer-service reads/writes profile and isolates orders under nari_catalog_runtime",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
-    const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+    const PGlite = loadPglite();
     const pg = new PGlite();
     const sqlFile = (name) => fs.readFileSync(path.join(__dirname, "../db/migrations", name), "utf8");
     const OTHER_UUID = "33333333-3333-4333-8333-333333333333";
@@ -435,6 +437,8 @@ test(
         VALUES ('br-1', 'HCMQ1', 'Nari Home Q1', '123 Lê Lợi', 'TP. Hồ Chí Minh', 'Quận 1', '18006324', true, false, true, false);
         INSERT INTO nari_catalog.products (id, sku, slug, name, brand_id, category_id, price, market_price)
         VALUES ('p1', 'NARI-001', 'serum-ha.html', 'Serum HA', 'b1', 'c1', 390000, 450000);
+        INSERT INTO nari_catalog.inventory_balances (branch_id, product_id, total_stock, reserved_stock)
+        VALUES ('br-1', 'p1', 20, 0);
       `);
       await pg.exec("SET ROLE nari_catalog_runtime");
       const db = {
@@ -452,13 +456,17 @@ test(
         },
       };
 
-      const orderService = loadTs("src/lib/server/postgres-order-service.ts");
+      const shippingPolicy = loadTs("src/lib/shipping-policy.ts");
+      const orderService = loadTs("src/lib/server/postgres-order-service.ts", {
+        "@/lib/shipping-policy": shippingPolicy,
+      });
       const erpTypes = loadTs("src/lib/erp-types.ts");
       const customerService = loadTs("src/lib/server/postgres-customer-service.ts", { "@/lib/erp-types": erpTypes });
 
       await orderService.createPostgresOrder(db, {
         idempotencyKey: "cust-own-order-01",
         userId: CUST_UUID,
+        branchId: "br-1",
         recipientName: "Khách A",
         recipientPhone: "0901234567",
         shippingAddress: "Q1",
@@ -467,6 +475,7 @@ test(
       await orderService.createPostgresOrder(db, {
         idempotencyKey: "other-user-order-01",
         userId: OTHER_UUID,
+        branchId: "br-1",
         recipientName: "Khách B",
         recipientPhone: "0912345678",
         shippingAddress: "Q3",

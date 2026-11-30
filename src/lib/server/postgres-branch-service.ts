@@ -76,7 +76,6 @@ export async function readPostgresBranchesSafely(
   getDatabase: () => CatalogSqlConnection,
   filter?: PostgresBranchFilter,
 ): Promise<StoreBranchInfo[]> {
-  if (!process.env.NARI_POSTGRES_URL?.trim()) return [];
   try {
     return await listPostgresBranches(getDatabase(), filter);
   } catch {

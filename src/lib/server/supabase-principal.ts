@@ -18,7 +18,7 @@ export interface IdentityRoleRepository {
   findActiveIdentity(userId: string): Promise<ProvisionedIdentity | null>;
 }
 
-const roles: readonly AuthRole[] = ["admin", "store_manager", "warehouse_staff", "clinic_doctor", "cs_agent", "customer"];
+const roles: readonly AuthRole[] = ["admin", "store_manager", "warehouse_staff", "cs_agent", "customer"];
 
 export interface IdentitySqlConnection {
   query(sql: string, values: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;

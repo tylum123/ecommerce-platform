@@ -8,7 +8,6 @@ export type AuthRole =
   | "admin"
   | "store_manager"
   | "warehouse_staff"
-  | "clinic_doctor"
   | "cs_agent"
   | "customer";
 
@@ -61,7 +60,6 @@ const STAFF_OR_ADMIN_ROLES = new Set<string>([
   "admin",
   "store_manager",
   "warehouse_staff",
-  "clinic_doctor",
   "cs_agent",
 ]);
 

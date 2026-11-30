@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
 const { NextRequest, NextResponse } = require("next/server");
+const { PGLITE_PATH, loadPglite } = require("./pglite-helper.cjs");
 
 function loadTs(relativePath, stubs = {}) {
   const filename = path.resolve(__dirname, "..", relativePath);
@@ -99,6 +100,10 @@ test("verifyPaymentWebhookSignature and parsePaymentWebhookPayload enforce HMAC-
     (err) => err.status === 400 && err.code === "WEBHOOK_EVENT_ID_INVALID",
   );
   assert.throws(
+    () => svc.parsePaymentWebhookPayload(JSON.stringify({ eventId: "evt_valid_001\r\n", orderCode: "A", amount: 1000, status: "paid" })),
+    (err) => err.status === 400 && err.code === "WEBHOOK_EVENT_ID_INVALID",
+  );
+  assert.throws(
     () => svc.parsePaymentWebhookPayload(JSON.stringify({ eventId: "evt_valid_001", orderCode: "A", amount: 0, status: "paid" })),
     (err) => err.status === 400 && err.code === "WEBHOOK_AMOUNT_INVALID",
   );
@@ -153,6 +158,7 @@ test("POST /api/payments/webhook settles pending orders, rejects mismatch/cancel
                     order.status = nextStatus;
                   } else {
                     order.payment_status = "refunded";
+                    if (nextStatus) order.status = nextStatus;
                   }
                   order.version += 1;
                   return { rows: [{ status: order.status, payment_status: order.payment_status, version: order.version }] };
@@ -311,10 +317,10 @@ test("POST /api/payments/webhook settles pending orders, rejects mismatch/cancel
 });
 
 test(
-  "PGlite integration: payment webhook atomically settles and replays against PostgreSQL constraints",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  "PGlite integration: payment webhook atomically settles, replays, and refunds with stock release against PostgreSQL constraints",
+  { skip: !PGLITE_PATH },
   async () => {
-    const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+    const PGlite = loadPglite();
     const pg = new PGlite();
     const sqlFile = (name) => fs.readFileSync(path.join(__dirname, "../db/migrations", name), "utf8");
 
@@ -329,8 +335,12 @@ test(
       await pg.exec(`
         INSERT INTO nari_catalog.brands (id, slug, name) VALUES ('b1', 'nari-lab', 'Nari Lab');
         INSERT INTO nari_catalog.categories (id, slug, name) VALUES ('c1', 'cham-soc-da.html', 'Chăm sóc da');
+        INSERT INTO nari_catalog.branches (id, code, name, address, city, district, phone, supports_nowfree_2h, is_active, is_demo)
+        VALUES ('br-1', 'HCMQ1', 'Nari Home Q1', '123 Lê Lợi', 'TP. Hồ Chí Minh', 'Quận 1', '18006324', true, true, false);
         INSERT INTO nari_catalog.products (id, sku, slug, name, brand_id, category_id, price, market_price)
         VALUES ('p1', 'NARI-001', 'serum-ha.html', 'Serum HA', 'b1', 'c1', 390000, 450000);
+        INSERT INTO nari_catalog.inventory_balances (branch_id, product_id, total_stock, reserved_stock)
+        VALUES ('br-1', 'p1', 10, 0);
       `);
       await pg.exec("SET ROLE nari_catalog_runtime");
       const db = {
@@ -353,11 +363,12 @@ test(
 
       const created = await orderService.createPostgresOrder(db, {
         idempotencyKey: "pglite-webhook-order-01",
+        branchId: "br-1",
         recipientName: "Nguyen Van A",
         recipientPhone: "0901234567",
         shippingAddress: "71 Hoang Hoa Tham",
         paymentMethod: "vietqr",
-        items: [{ sku: "NARI-001", quantity: 1 }],
+        items: [{ sku: "NARI-001", quantity: 2 }],
       });
 
       const res1 = await webhookSvc.processPostgresPaymentWebhook(db, {
@@ -381,6 +392,25 @@ test(
         transactionRef: "TX-1001",
       });
       assert.equal(res2.idempotentReplay, true);
+
+      // Refund must transition confirmed -> cancelled and release reserved_stock back to 0
+      const res3 = await webhookSvc.processPostgresPaymentWebhook(db, {
+        eventId: "pglite_evt_0002",
+        orderCode: created.orderCode,
+        amount: created.order.totalAmount,
+        status: "refunded",
+        provider: "vietqr",
+        transactionRef: "RF-1001",
+      });
+      assert.equal(res3.status, "cancelled");
+      assert.equal(res3.paymentStatus, "refunded");
+
+      const stockAfterRefund = await pg.query(
+        "SELECT total_stock, reserved_stock, available_stock FROM nari_catalog.inventory_balances WHERE branch_id = 'br-1' AND product_id = 'p1'",
+      );
+      assert.equal(stockAfterRefund.rows[0].total_stock, 10);
+      assert.equal(stockAfterRefund.rows[0].reserved_stock, 0);
+      assert.equal(stockAfterRefund.rows[0].available_stock, 10);
     } finally {
       await pg.close();
     }

@@ -4,17 +4,42 @@ import { getAllCatalogProducts } from "@/lib/catalog";
 import { catalogBackend, readStorefrontCatalog } from "@/lib/server/live-catalog-store";
 import { getPostgresDatabase } from "@/lib/server/postgres-database";
 import { readPostgresBranchesSafely } from "@/lib/server/postgres-branch-service";
+import { readBoundedRequestBody, RequestBodyLimitError } from "@/lib/server/bounded-request-body";
 import { generateVietQrPaymentDetails } from "@/lib/db/repository";
+import { calculateShippingFee, isEligibleForFreeShipping, type DeliveryType } from "@/lib/shipping-policy";
 
 export const dynamic = "force-dynamic";
 
 const MAX_CART_ITEMS = 50;
 const MAX_ITEM_QUANTITY = 99;
+const MAX_QUOTE_BODY_BYTES = 64 * 1024;
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json().catch(() => null);
-    if (!body || typeof body !== "object") {
+    let rawBytes: Uint8Array<ArrayBuffer>;
+    try {
+      rawBytes = await readBoundedRequestBody(request, MAX_QUOTE_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof RequestBodyLimitError) {
+        return NextResponse.json(
+          { success: false, code: "REQUEST_BODY_TOO_LARGE", error: "Dữ liệu giỏ hàng vượt quá kích thước cho phép." },
+          { status: 413 }
+        );
+      }
+      throw error;
+    }
+
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(rawBytes)) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = null;
+    }
+
+    if (!body) {
       return NextResponse.json(
         { success: false, code: "INVALID_BODY", error: "Dữ liệu giỏ hàng không hợp lệ." },
         { status: 400 }
@@ -31,7 +56,7 @@ export async function POST(request: NextRequest) {
 
     const province = typeof body.province === "string" ? body.province.trim().slice(0, 80) : "";
     const district = typeof body.district === "string" ? body.district.trim().slice(0, 80) : "";
-    const deliveryType = body.deliveryType === "Tiêu chuẩn" ? "Tiêu chuẩn" : "NariNow 2H";
+    const deliveryType: DeliveryType = body.deliveryType === "Tiêu chuẩn" ? "Tiêu chuẩn" : "NariNow 2H";
 
     catalogBackend();
     const live = await readStorefrontCatalog();
@@ -83,8 +108,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Free NariNow 2H for orders >= 90.000 VND
-    const shippingFee = deliveryType === "NariNow 2H" && subtotal >= 90000 ? 0 : 25000;
+    const shippingFee = calculateShippingFee(subtotal, deliveryType);
     const total = subtotal + shippingFee;
 
     const branches = await readPostgresBranchesSafely(
@@ -92,7 +116,6 @@ export async function POST(request: NextRequest) {
       province || district ? { city: province || undefined, district: district || undefined } : undefined,
     );
     const NariNowBranches = branches.filter((b) => Boolean(b.supportsNowfree2h));
-    const clinicBranches = branches.filter((b) => Boolean(b.hasClinic));
     const isNariNowAvailable = NariNowBranches.length > 0;
 
     // Provisional VietQR preview
@@ -112,10 +135,9 @@ export async function POST(request: NextRequest) {
         total,
         deliveryType,
         isNariNowAvailable,
-        eligibleForFreeShipping: subtotal >= 90000,
+        eligibleForFreeShipping: isEligibleForFreeShipping(subtotal, deliveryType),
         availableBranchesCount: branches.length,
         NariNowBranchesCount: NariNowBranches.length,
-        clinicBranchesCount: clinicBranches.length,
         vietQrPreview,
         paymentMethods: [
           {
@@ -134,14 +156,14 @@ export async function POST(request: NextRequest) {
           {
             id: "vnpay",
             name: "Ví VNPAY / Thẻ ATM / Visa",
-            description: "Cổng thanh toán điện tử VNPAY-QR",
-            isAvailable: true,
+            description: "Đang hoàn tất kết nối cổng thanh toán trực tuyến",
+            isAvailable: false,
           },
           {
             id: "momo",
             name: "Ví MoMo",
-            description: "Thanh toán một chạm qua ứng dụng MoMo",
-            isAvailable: true,
+            description: "Đang hoàn tất kết nối ví điện tử MoMo",
+            isAvailable: false,
           },
         ],
         location: { province, district },

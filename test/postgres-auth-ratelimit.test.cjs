@@ -29,11 +29,13 @@ function load(file, stubs = {}) {
 
 const sqlFile = (name) => fs.readFileSync(path.join(__dirname, "../db/migrations", name), "utf8");
 
+const { PGLITE_PATH, loadPglite } = require("./pglite-helper.cjs");
+
 test(
   "202611180001 migration enforces preflight, shared rate limiting, and customer_profiles RLS under nari_catalog_runtime",
-  { skip: !process.env.NARI_TEST_PGLITE_PATH },
+  { skip: !PGLITE_PATH },
   async () => {
-    const { PGlite } = require(process.env.NARI_TEST_PGLITE_PATH);
+    const PGlite = loadPglite();
 
     const preflightPg = new PGlite();
     try {

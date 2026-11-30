@@ -6,6 +6,13 @@ import Link from "next/link";
 import { ShoppingCart, CheckCircle2, MapPin, Truck, AlertTriangle, Copy, Check, Loader2 } from "lucide-react";
 import { readCart } from "@/lib/cart";
 import { money, findCatalogProduct } from "@/lib/catalog";
+import {
+  calculateShippingFee,
+  DEFAULT_SHIPPING_FEE,
+  NARINOW_FREE_SHIPPING_THRESHOLD,
+  STANDARD_FREE_SHIPPING_THRESHOLD,
+  type DeliveryType,
+} from "@/lib/shipping-policy";
 import type { StoreBranchInfo } from "@/lib/backend-contracts";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 import { getNewArrivals } from "@/lib/new-arrivals";
@@ -127,11 +134,11 @@ export function CheckoutView({
   }
 
   const [branchId, setBranchId] = useState<string>(() => branches[0]?.id ?? "");
-  const [deliveryType, setDeliveryType] = useState<"NariNow 2H" | "Tiêu chuẩn">("NariNow 2H");
+  const [deliveryType, setDeliveryType] = useState<DeliveryType>("NariNow 2H");
 
   const subtotal = rows.reduce((sum, row) => sum + row.product.price * row.quantity, 0);
   const estimatedShippingFee =
-    rows.length > 0 ? (deliveryType === "NariNow 2H" && subtotal >= 90000 ? 0 : 25000) : 0;
+    rows.length > 0 ? calculateShippingFee(subtotal, deliveryType) : 0;
   const estimatedTotal = subtotal + estimatedShippingFee;
 
   const [name, setName] = useState("");
@@ -456,11 +463,11 @@ export function CheckoutView({
                     />
                     <span>Giao hàng tiêu chuẩn (2 - 4 ngày)</span>
                     <span style={{ color: "#b86b4b", marginLeft: "auto", fontWeight: 600, whiteSpace: "nowrap" }}>
-                      {money(25000)}
+                      {subtotal >= STANDARD_FREE_SHIPPING_THRESHOLD ? "Miễn phí" : money(DEFAULT_SHIPPING_FEE)}
                     </span>
                   </label>
                   <p>
-                    Miễn phí vận chuyển NariNow 2H cho đơn từ {money(90000)}.
+                    Miễn phí vận chuyển NariNow 2H cho đơn từ {money(NARINOW_FREE_SHIPPING_THRESHOLD)} và giao tiêu chuẩn toàn quốc từ {money(STANDARD_FREE_SHIPPING_THRESHOLD)}.
                   </p>
                 </fieldset>
 
@@ -485,16 +492,6 @@ export function CheckoutView({
                       onChange={e => setPayment(e.target.value)}
                     />{" "}
                     Chuyển khoản nhanh VietQR (NAPAS 247)
-                  </label>
-                  <label>
-                    <input
-                      type="radio"
-                      name="payment"
-                      value="online"
-                      checked={payment === "online"}
-                      onChange={e => setPayment(e.target.value)}
-                    />{" "}
-                    Thanh toán trực tuyến (VNPAY-QR / Thẻ ATM / Ví MoMo)
                   </label>
                   <p>Đơn hàng được xác thực số tiền và mã giao dịch trực tiếp từ máy chủ Nari Home.</p>
                 </fieldset>

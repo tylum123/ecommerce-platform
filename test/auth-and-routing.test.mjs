@@ -56,8 +56,8 @@ test("isStaffOrAdminRole accurately distinguishes privileged staff from customer
   assert.equal(isStaffOrAdminRole("admin"), true);
   assert.equal(isStaffOrAdminRole("store_manager"), true);
   assert.equal(isStaffOrAdminRole("warehouse_staff"), true);
-  assert.equal(isStaffOrAdminRole("clinic_doctor"), true);
   assert.equal(isStaffOrAdminRole("cs_agent"), true);
+  assert.equal(isStaffOrAdminRole("clinic_doctor"), false);
   assert.equal(isStaffOrAdminRole("customer"), false);
   assert.equal(isStaffOrAdminRole(undefined), false);
   assert.equal(isStaffOrAdminRole(null), false);

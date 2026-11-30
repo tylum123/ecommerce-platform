@@ -1,6 +1,10 @@
 import "server-only";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { CatalogSqlDatabase } from "@/lib/server/postgres-catalog-repository";
+import {
+  releaseBranchInventory,
+  restockReturnedBranchInventory,
+} from "@/lib/server/postgres-order-service";
 
 export type PaymentWebhookErrorStatus = 400 | 401 | 404 | 409;
 
@@ -95,13 +99,19 @@ export function parsePaymentWebhookPayload(rawBody: string): PaymentWebhookPaylo
   }
 
   const body = parsed as Record<string, unknown>;
-  const eventId = typeof body.eventId === "string" ? body.eventId.trim() : "";
-  if (eventId.length < 8 || eventId.length > 120 || /[\r\n\0]/.test(eventId)) {
+  if (typeof body.eventId !== "string" || /[\r\n\0]/.test(body.eventId)) {
+    throw new PaymentWebhookError("WEBHOOK_EVENT_ID_INVALID", 400, "Mã sự kiện webhook (eventId) không hợp lệ.");
+  }
+  const eventId = body.eventId.trim();
+  if (eventId.length < 8 || eventId.length > 120) {
     throw new PaymentWebhookError("WEBHOOK_EVENT_ID_INVALID", 400, "Mã sự kiện webhook (eventId) không hợp lệ.");
   }
 
-  const orderCode = typeof body.orderCode === "string" ? body.orderCode.trim() : "";
-  if (!orderCode || orderCode.length > 80 || /[\r\n\0]/.test(orderCode)) {
+  if (typeof body.orderCode !== "string" || /[\r\n\0]/.test(body.orderCode)) {
+    throw new PaymentWebhookError("WEBHOOK_ORDER_CODE_REQUIRED", 400, "Thiếu mã đơn hàng hợp lệ.");
+  }
+  const orderCode = body.orderCode.trim();
+  if (!orderCode || orderCode.length > 80) {
     throw new PaymentWebhookError("WEBHOOK_ORDER_CODE_REQUIRED", 400, "Thiếu mã đơn hàng hợp lệ.");
   }
 
@@ -209,7 +219,7 @@ export async function processPostgresPaymentWebhook(
     }
 
     const orderRes = await conn.query(
-      `SELECT id, order_code, status, payment_status, total_amount, version
+      `SELECT id, order_code, branch_id, status, payment_status, total_amount, version
        FROM nari_orders.orders
        WHERE lower(order_code) = lower($1)
        FOR UPDATE`,
@@ -223,6 +233,7 @@ export async function processPostgresPaymentWebhook(
     const row = orderRes.rows[0];
     const orderId = String(row.id ?? "");
     const orderCode = String(row.order_code ?? "");
+    const branchId = typeof row.branch_id === "string" && row.branch_id.trim() ? row.branch_id.trim() : null;
     const currentStatus = String(row.status ?? "");
     const currentPaymentStatus = String(row.payment_status ?? "unpaid");
     const totalAmount = Number(row.total_amount);
@@ -285,15 +296,23 @@ export async function processPostgresPaymentWebhook(
         throw new PaymentWebhookError("ORDER_NOT_PAID", 409, "Chỉ có thể hoàn tiền đối với đơn hàng đã thanh toán.");
       }
 
+      const nextStatus =
+        currentStatus === "pending" || currentStatus === "confirmed" || currentStatus === "packing"
+          ? "cancelled"
+          : currentStatus === "shipping" || currentStatus === "delivered"
+            ? "returned"
+            : currentStatus;
+
       const updatedRes = await conn.query(
         `UPDATE nari_orders.orders
          SET payment_status = 'refunded',
+             status = $3,
              version = version + 1,
              updated_at = clock_timestamp()
          WHERE id = $1
            AND version = $2
          RETURNING status, payment_status, version`,
-        [orderId, currentVersion],
+        [orderId, currentVersion, nextStatus],
       );
       if (updatedRes.rows.length !== 1) {
         throw new PaymentWebhookError("ORDER_VERSION_CONFLICT", 409, "Trạng thái đơn hàng vừa thay đổi đồng thời.");
@@ -302,6 +321,30 @@ export async function processPostgresPaymentWebhook(
       finalStatus = String(updated.status);
       finalPaymentStatus = String(updated.payment_status);
       finalVersion = Number(updated.version);
+
+      if (branchId && currentStatus !== "cancelled" && currentStatus !== "returned") {
+        if (currentStatus === "delivered") {
+          await restockReturnedBranchInventory(conn, {
+            orderId,
+            orderCode,
+            branchId,
+            expectedVersion: currentVersion,
+            actorId: `webhook:${payload.provider}`,
+            reasonPrefix: "payment_refund_restock",
+            idempotencyTag: "refund_restock",
+          });
+        } else {
+          await releaseBranchInventory(conn, {
+            orderId,
+            orderCode,
+            branchId,
+            expectedVersion: currentVersion,
+            actorId: `webhook:${payload.provider}`,
+            reasonPrefix: "payment_refund_release",
+            idempotencyTag: "refund_release",
+          });
+        }
+      }
 
       await conn.query(
         `INSERT INTO nari_orders.order_events (

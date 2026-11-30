@@ -29,10 +29,14 @@ function mapOrderErrorMessage(code: string): string {
       return "Danh sách sản phẩm hoặc số lượng đặt mua không hợp lệ.";
     case "ORDER_PRODUCT_NOT_FOUND":
       return "Một số sản phẩm trong giỏ hàng hiện không tồn tại hoặc đã ngừng kinh doanh.";
+    case "ORDER_BRANCH_REQUIRED":
+      return "Vui lòng chọn chi nhánh xử lý đơn hàng.";
     case "ORDER_BRANCH_NOT_FOUND":
       return "Chi nhánh xử lý đơn hàng không khả dụng.";
     case "ORDER_INSUFFICIENT_STOCK":
       return "Sản phẩm trong giỏ hàng đã hết hoặc không đủ tồn kho tại chi nhánh.";
+    case "ORDER_STOCK_COMMIT_CONFLICT":
+      return "Tồn kho chi nhánh không khớp để hoàn tất xuất hàng.";
     case "ORDER_CODE_REQUIRED":
       return "Vui lòng nhập mã đơn hàng.";
     case "ORDER_VERSION_CONFLICT":

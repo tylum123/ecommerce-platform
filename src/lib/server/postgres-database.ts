@@ -135,6 +135,11 @@ export function createHyperdriveDatabase(connectionString: string): PostgresData
   };
 }
 
+/** Returns true when either Hyperdrive binding or NARI_POSTGRES_URL is configured. */
+export function hasPostgresDatabaseConfig(env: Environment = process.env): boolean {
+  return Boolean(readHyperdriveConnectionString() || env.NARI_POSTGRES_URL?.trim());
+}
+
 let runtimeDatabase: PostgresDatabase | undefined;
 export function getPostgresDatabase(): PostgresDatabase {
   const hyperdriveUrl = readHyperdriveConnectionString();

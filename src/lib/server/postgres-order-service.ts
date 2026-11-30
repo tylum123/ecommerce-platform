@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { calculateShippingFee, type DeliveryType } from "@/lib/shipping-policy";
 import type { CatalogSqlConnection, CatalogSqlDatabase } from "@/lib/server/postgres-catalog-repository";
 
 export type OrderErrorStatus = 400 | 404 | 409;
@@ -122,10 +123,8 @@ export class OrderInputError extends Error {
 const PHONE_REGEX = /^0\d{9}$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SAFE_MONEY = 9007199254740991;
-const FREE_SHIPPING_THRESHOLD = 90000;
-const STANDARD_SHIPPING_FEE = 25000;
 
-const VALID_DELIVERY_TYPES = new Set(["NariNow 2H", "Tiêu chuẩn"]);
+const VALID_DELIVERY_TYPES = new Set<DeliveryType>(["NariNow 2H", "Tiêu chuẩn"]);
 
 const ALLOWED_STATUS_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   pending: ["confirmed", "cancelled"],
@@ -208,7 +207,7 @@ export function buildVietQrPaymentDetails(params: {
   const bankId = params.bankId || process.env.VIETQR_BANK_ID || "MB";
   const accountNo = params.accountNo || process.env.VIETQR_ACCOUNT_NO || "0901234567";
   const accountName =
-    params.accountName || process.env.VIETQR_ACCOUNT_NAME || "CONG TY CO PHAN NARI HOME BEAUTY AND CLINIC";
+    params.accountName || process.env.VIETQR_ACCOUNT_NAME || "CONG TY CO PHAN MY PHAM NARI HOME";
   const template = process.env.VIETQR_TEMPLATE || "compact2";
   const addInfo = encodeURIComponent(params.orderCode);
   const encodedName = encodeURIComponent(accountName);
@@ -236,11 +235,11 @@ interface NormalizedLookupItem {
 interface NormalizedCreateInput {
   idempotencyKey: string;
   userId: string | null;
-  branchId: string | null;
+  branchId: string;
   recipientName: string;
   recipientPhone: string;
   shippingAddress: string;
-  deliveryType: string;
+  deliveryType: DeliveryType;
   paymentMethod: string;
   notes: string;
   items: NormalizedLookupItem[];
@@ -270,13 +269,14 @@ function normalizeCreateOrderInput(input: CreatePostgresOrderInput): NormalizedC
     throw new OrderInputError("ORDER_SHIPPING_ADDRESS_REQUIRED", 400);
   }
 
-  const deliveryType =
+  const deliveryTypeCandidate =
     typeof input.deliveryType === "string" && input.deliveryType.trim()
       ? input.deliveryType.trim()
       : "NariNow 2H";
-  if (!VALID_DELIVERY_TYPES.has(deliveryType)) {
+  if (!VALID_DELIVERY_TYPES.has(deliveryTypeCandidate as DeliveryType)) {
     throw new OrderInputError("ORDER_DELIVERY_TYPE_INVALID", 400);
   }
+  const deliveryType = deliveryTypeCandidate as DeliveryType;
 
   const paymentMethod =
     typeof input.paymentMethod === "string" && input.paymentMethod.trim()
@@ -287,10 +287,13 @@ function normalizeCreateOrderInput(input: CreatePostgresOrderInput): NormalizedC
   }
 
   const rawBranchId = typeof input.branchId === "string" ? input.branchId.trim() : "";
+  if (!rawBranchId) {
+    throw new OrderInputError("ORDER_BRANCH_REQUIRED", 400);
+  }
   if (rawBranchId.length > 128) {
     throw new OrderInputError("ORDER_BRANCH_ID_INVALID", 400);
   }
-  const branchId = rawBranchId || null;
+  const branchId = rawBranchId;
 
   let userId: string | null = null;
   if (typeof input.userId === "string" && input.userId.trim()) {
@@ -591,10 +594,7 @@ export async function createPostgresOrder(
 
     const resolvedLines = await resolveMerchantProducts(conn, normalized.items);
     const subtotal = resolvedLines.reduce((sum, line) => sum + line.lineTotal, 0);
-    const shippingFee =
-      normalized.deliveryType === "NariNow 2H" && subtotal >= FREE_SHIPPING_THRESHOLD
-        ? 0
-        : STANDARD_SHIPPING_FEE;
+    const shippingFee = calculateShippingFee(subtotal, normalized.deliveryType);
     const totalAmount = subtotal + shippingFee;
     if (subtotal > MAX_SAFE_MONEY || totalAmount > MAX_SAFE_MONEY) {
       throw new OrderInputError("ORDER_AMOUNT_OUT_OF_RANGE", 400);
@@ -604,15 +604,13 @@ export async function createPostgresOrder(
     const orderCode = buildOrderCode();
     const actorId = normalized.userId ?? "customer:checkout";
 
-    if (normalized.branchId) {
-      await reserveBranchInventory(conn, {
-        branchId: normalized.branchId,
-        orderCode,
-        idempotencyKey: normalized.idempotencyKey,
-        actorId,
-        lines: resolvedLines,
-      });
-    }
+    await reserveBranchInventory(conn, {
+      branchId: normalized.branchId,
+      orderCode,
+      idempotencyKey: normalized.idempotencyKey,
+      actorId,
+      lines: resolvedLines,
+    });
 
     const orderRes = await conn.query(
       `INSERT INTO nari_orders.orders (
@@ -741,7 +739,8 @@ export async function lookupPostgresOrder(
   };
 }
 
-async function releaseBranchInventory(
+/** Release reserved branch inventory when an order is cancelled or returned before delivery. */
+export async function releaseBranchInventory(
   conn: CatalogSqlConnection,
   params: {
     orderId: string;
@@ -749,6 +748,98 @@ async function releaseBranchInventory(
     branchId: string;
     expectedVersion: number;
     actorId: string;
+    reasonPrefix?: string;
+    idempotencyTag?: string;
+  },
+): Promise<void> {
+  const itemRes = await conn.query(
+    `SELECT product_id, quantity
+     FROM nari_orders.order_items
+     WHERE order_id = $1
+     ORDER BY product_id ASC`,
+    [params.orderId],
+  );
+  if (itemRes.rows.length === 0) return;
+
+  const qtyByProductId = new Map<string, number>();
+  for (const row of itemRes.rows) {
+    const productId = String(row.product_id);
+    const qty = asSafeInt(row.quantity, "quantity");
+    qtyByProductId.set(productId, (qtyByProductId.get(productId) ?? 0) + qty);
+  }
+
+  const productIds = [...qtyByProductId.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const balanceRes = await conn.query(
+    `SELECT product_id, total_stock, reserved_stock
+     FROM nari_catalog.inventory_balances
+     WHERE branch_id = $1 AND product_id = ANY($2::text[])
+     ORDER BY product_id ASC
+     FOR NO KEY UPDATE`,
+    [params.branchId, productIds],
+  );
+
+  const balances = new Map<string, { totalStock: number; reservedStock: number }>();
+  for (const row of balanceRes.rows) {
+    balances.set(String(row.product_id), {
+      totalStock: asSafeInt(row.total_stock, "total_stock"),
+      reservedStock: asSafeInt(row.reserved_stock, "reserved_stock"),
+    });
+  }
+
+  const reasonPrefix = params.reasonPrefix || "order_cancel";
+  const idempotencyTag = params.idempotencyTag || "cancel";
+
+  for (const productId of productIds) {
+    const qty = qtyByProductId.get(productId)!;
+    const balance = balances.get(productId);
+    if (!balance || balance.reservedStock < qty) {
+      throw new OrderInputError("ORDER_STOCK_RELEASE_CONFLICT", 409);
+    }
+
+    const previousStock = balance.totalStock - balance.reservedStock;
+    const delta = qty;
+    const newStock = previousStock + delta;
+
+    const released = await conn.query(
+      `UPDATE nari_catalog.inventory_balances
+       SET reserved_stock = reserved_stock - $3,
+           updated_at = now()
+       WHERE branch_id = $1
+         AND product_id = $2
+         AND reserved_stock >= $3
+       RETURNING product_id`,
+      [params.branchId, productId, qty],
+    );
+    if (released.rows.length === 0) {
+      throw new OrderInputError("ORDER_STOCK_RELEASE_CONFLICT", 409);
+    }
+
+    await conn.query(
+      `INSERT INTO nari_catalog.inventory_movements (
+         id, branch_id, product_id, delta, previous_stock, new_stock, reason, actor_id, idempotency_key
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        randomUUID(),
+        params.branchId,
+        productId,
+        delta,
+        previousStock,
+        newStock,
+        `${reasonPrefix}:${params.orderCode}`,
+        params.actorId,
+        `order:${params.orderId}:${idempotencyTag}:${params.expectedVersion}:${productId}`,
+      ],
+    );
+  }
+}
+
+/** Commit physical inventory deduction when an order transitions to delivered (total_stock & reserved_stock both decrement). */
+async function commitDeliveredBranchInventory(
+  conn: CatalogSqlConnection,
+  params: {
+    orderId: string;
+    branchId: string;
   },
 ): Promise<void> {
   const itemRes = await conn.query(
@@ -788,7 +879,82 @@ async function releaseBranchInventory(
   for (const productId of productIds) {
     const qty = qtyByProductId.get(productId)!;
     const balance = balances.get(productId);
-    if (!balance || balance.reservedStock < qty) {
+    if (!balance || balance.reservedStock < qty || balance.totalStock < qty) {
+      throw new OrderInputError("ORDER_STOCK_COMMIT_CONFLICT", 409);
+    }
+
+    const committed = await conn.query(
+      `UPDATE nari_catalog.inventory_balances
+       SET total_stock = total_stock - $3,
+           reserved_stock = reserved_stock - $3,
+           updated_at = now()
+       WHERE branch_id = $1
+         AND product_id = $2
+         AND total_stock >= $3
+         AND reserved_stock >= $3
+       RETURNING product_id`,
+      [params.branchId, productId, qty],
+    );
+    if (committed.rows.length === 0) {
+      throw new OrderInputError("ORDER_STOCK_COMMIT_CONFLICT", 409);
+    }
+  }
+}
+
+/** Restock physical inventory when an already-delivered order is returned or refunded. */
+export async function restockReturnedBranchInventory(
+  conn: CatalogSqlConnection,
+  params: {
+    orderId: string;
+    orderCode: string;
+    branchId: string;
+    expectedVersion: number;
+    actorId: string;
+    reasonPrefix?: string;
+    idempotencyTag?: string;
+  },
+): Promise<void> {
+  const itemRes = await conn.query(
+    `SELECT product_id, quantity
+     FROM nari_orders.order_items
+     WHERE order_id = $1
+     ORDER BY product_id ASC`,
+    [params.orderId],
+  );
+  if (itemRes.rows.length === 0) return;
+
+  const qtyByProductId = new Map<string, number>();
+  for (const row of itemRes.rows) {
+    const productId = String(row.product_id);
+    const qty = asSafeInt(row.quantity, "quantity");
+    qtyByProductId.set(productId, (qtyByProductId.get(productId) ?? 0) + qty);
+  }
+
+  const productIds = [...qtyByProductId.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const balanceRes = await conn.query(
+    `SELECT product_id, total_stock, reserved_stock
+     FROM nari_catalog.inventory_balances
+     WHERE branch_id = $1 AND product_id = ANY($2::text[])
+     ORDER BY product_id ASC
+     FOR NO KEY UPDATE`,
+    [params.branchId, productIds],
+  );
+
+  const balances = new Map<string, { totalStock: number; reservedStock: number }>();
+  for (const row of balanceRes.rows) {
+    balances.set(String(row.product_id), {
+      totalStock: asSafeInt(row.total_stock, "total_stock"),
+      reservedStock: asSafeInt(row.reserved_stock, "reserved_stock"),
+    });
+  }
+
+  const reasonPrefix = params.reasonPrefix || "order_return_restock";
+  const idempotencyTag = params.idempotencyTag || "return_restock";
+
+  for (const productId of productIds) {
+    const qty = qtyByProductId.get(productId)!;
+    const balance = balances.get(productId);
+    if (!balance) {
       throw new OrderInputError("ORDER_STOCK_RELEASE_CONFLICT", 409);
     }
 
@@ -796,19 +962,14 @@ async function releaseBranchInventory(
     const delta = qty;
     const newStock = previousStock + delta;
 
-    const released = await conn.query(
+    await conn.query(
       `UPDATE nari_catalog.inventory_balances
-       SET reserved_stock = reserved_stock - $3,
+       SET total_stock = total_stock + $3,
            updated_at = now()
        WHERE branch_id = $1
-         AND product_id = $2
-         AND reserved_stock >= $3
-       RETURNING product_id`,
+         AND product_id = $2`,
       [params.branchId, productId, qty],
     );
-    if (released.rows.length === 0) {
-      throw new OrderInputError("ORDER_STOCK_RELEASE_CONFLICT", 409);
-    }
 
     await conn.query(
       `INSERT INTO nari_catalog.inventory_movements (
@@ -822,15 +983,15 @@ async function releaseBranchInventory(
         delta,
         previousStock,
         newStock,
-        `order_cancel:${params.orderCode}`,
+        `${reasonPrefix}:${params.orderCode}`,
         params.actorId,
-        `order:${params.orderId}:cancel:${params.expectedVersion}:${productId}`,
+        `order:${params.orderId}:${idempotencyTag}:${params.expectedVersion}:${productId}`,
       ],
     );
   }
 }
 
-/** Transition an order status with optimistic concurrency and inventory release on cancellation. */
+/** Transition an order status with optimistic concurrency and full ACID inventory lifecycle handling. */
 export async function transitionPostgresOrderStatus(
   database: CatalogSqlDatabase,
   input: TransitionPostgresOrderStatusInput,
@@ -891,14 +1052,41 @@ export async function transitionPostgresOrderStatus(
     }
     const updatedOrder = mapOrderRow(updatedRes.rows[0]);
 
-    if (input.toStatus === "cancelled" && updatedOrder.branchId) {
-      await releaseBranchInventory(conn, {
-        orderId: updatedOrder.id,
-        orderCode: updatedOrder.orderCode,
-        branchId: updatedOrder.branchId,
-        expectedVersion: input.expectedVersion,
-        actorId,
-      });
+    if (updatedOrder.branchId) {
+      if (input.toStatus === "cancelled") {
+        await releaseBranchInventory(conn, {
+          orderId: updatedOrder.id,
+          orderCode: updatedOrder.orderCode,
+          branchId: updatedOrder.branchId,
+          expectedVersion: input.expectedVersion,
+          actorId,
+        });
+      } else if (input.toStatus === "delivered") {
+        await commitDeliveredBranchInventory(conn, {
+          orderId: updatedOrder.id,
+          branchId: updatedOrder.branchId,
+        });
+      } else if (input.toStatus === "returned") {
+        if (current.status === "delivered") {
+          await restockReturnedBranchInventory(conn, {
+            orderId: updatedOrder.id,
+            orderCode: updatedOrder.orderCode,
+            branchId: updatedOrder.branchId,
+            expectedVersion: input.expectedVersion,
+            actorId,
+          });
+        } else {
+          await releaseBranchInventory(conn, {
+            orderId: updatedOrder.id,
+            orderCode: updatedOrder.orderCode,
+            branchId: updatedOrder.branchId,
+            expectedVersion: input.expectedVersion,
+            actorId,
+            reasonPrefix: "order_return_release",
+            idempotencyTag: "return_release",
+          });
+        }
+      }
     }
 
     await conn.query(

@@ -51,7 +51,6 @@ const VALID_STAFF_ROLES = new Set<StaffRole>([
   "admin",
   "store_manager",
   "warehouse_staff",
-  "clinic_doctor",
   "cs_agent",
 ]);
 const VALID_ORDER_STATUSES = new Set<ErpOrderStatus>([
@@ -948,17 +947,20 @@ export async function adjustPostgresAdminInventoryStock(
       [branchId, productId],
     );
 
-    const previousStock = balanceRes.rows.length === 1 ? asInt(balanceRes.rows[0].total_stock, 0) : 0;
+    const previousTotal = balanceRes.rows.length === 1 ? asInt(balanceRes.rows[0].total_stock, 0) : 0;
     const reservedStock = balanceRes.rows.length === 1 ? asInt(balanceRes.rows[0].reserved_stock, 0) : 0;
-    const newStock = previousStock + params.delta;
+    const newTotal = previousTotal + params.delta;
 
-    if (newStock < 0 || newStock < reservedStock) {
+    if (newTotal < 0 || newTotal < reservedStock) {
       throw new ErpServiceError(
         "INSUFFICIENT_STOCK",
         409,
-        `Tồn kho sau điều chỉnh (${newStock}) không thể nhỏ hơn 0 hoặc lượng đang giữ (${reservedStock}).`,
+        `Tồn kho sau điều chỉnh (${newTotal}) không thể nhỏ hơn 0 hoặc lượng đang giữ (${reservedStock}).`,
       );
     }
+
+    const previousAvailable = previousTotal - reservedStock;
+    const newAvailable = newTotal - reservedStock;
 
     await conn.query(
       `INSERT INTO nari_catalog.inventory_balances (
@@ -968,7 +970,7 @@ export async function adjustPostgresAdminInventoryStock(
        ON CONFLICT (branch_id, product_id) DO UPDATE
          SET total_stock = EXCLUDED.total_stock,
              updated_at = now()`,
-      [branchId, productId, newStock],
+      [branchId, productId, newTotal],
     );
 
     const movementId = randomUUID();
@@ -979,7 +981,7 @@ export async function adjustPostgresAdminInventoryStock(
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING created_at`,
-      [movementId, branchId, productId, params.delta, previousStock, newStock, reason, actorId, movementKey],
+      [movementId, branchId, productId, params.delta, previousAvailable, newAvailable, reason, actorId, movementKey],
     );
 
     return {
@@ -987,8 +989,8 @@ export async function adjustPostgresAdminInventoryStock(
       sku,
       productName,
       delta: params.delta,
-      previousStock,
-      newStock,
+      previousStock: previousAvailable,
+      newStock: newAvailable,
       reason,
       staffCode: actorId,
       branchId,

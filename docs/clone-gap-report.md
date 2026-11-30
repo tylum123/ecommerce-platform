@@ -1,5 +1,13 @@
 # Báo cáo kiểm tra clone Hasaki
 
+## Checkpoint 30/11/2026 (Wave P0 — Đóng Lỗi Tồn Kho ACID, Webhook, Checkout/SEO & Kích Hoạt 100% PGlite CI)
+
+- **Các khoảng cách P0 đã đóng (xác minh `111/111` test PASS, `0` skipped, `typecheck` & `lint` `0` lỗi):**
+  - **Vòng đời tồn kho & Webhook ACID:** Bắt buộc `branchId` khi đặt đơn, trừ `total_stock` & `reserved_stock` khi `delivered`, giải phóng/nhập lại kho khi `returned` và webhook `refunded`, chuẩn hóa sổ `inventory_movements` về `available_stock`.
+  - **Checkout, Giỏ hàng, SEO & API:** Thống nhất quy tắc vận chuyển tại `src/lib/shipping-policy.ts`, gỡ phương thức `"online"` chưa nối cổng & form đặt hàng mẫu chết, cộng đúng phí ship vào tổng giỏ hàng, ngừng bịa `aggregateRating` trong `seo-engine.ts`, gắn body-cap `413` ở `/api/cart/quote`, ẩn raw error ở `/api/deals` & `/api/bestsellers`, hỗ trợ Hyperdrive fallback ở `/api/stores`.
+  - **Dọn tàn dư Clinic & CI:** Xóa quyền `clinic_doctor`, sửa `verify-staff-workspaces.mjs` & `verify-access-boundaries.mjs` & `.github/workflows/ci.yml`, cài `@electric-sql/pglite` để chạy thật 100% bài test DB ACID/RLS.
+- **Lộ trình tiếp theo:** Wave P1 (nối Mega Menu & Facets PostgreSQL, tìm kiếm không dấu, dữ liệu thật cho Campaign/Tag/Cẩm nang, địa chỉ 3 cấp + email xác nhận đơn, Admin biến thể & sửa RBAC `AdminErpView`).
+
 ## Checkpoint 23/11/2026 (Frontend Loader, Skeleton & Lazy Load) — Tối Ưu Tải Mượt Chuyển Trang, Code-Splitting & Shimmer UI
 
 - **Các khoảng cách tải trang & hiệu năng UX đã đóng (đã xác minh qua build & unit tests):**

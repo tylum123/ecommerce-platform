@@ -60,11 +60,10 @@ export async function GET(request: Request) {
         totalPages,
       },
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Internal Server Error";
+  } catch {
     return NextResponse.json(
-      { ok: false, error: message },
-      { status: 500 }
+      { ok: false, code: "BESTSELLERS_UNAVAILABLE", error: "Danh sách bán chạy tạm thời chưa khả dụng." },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } }
     );
   }
 }
