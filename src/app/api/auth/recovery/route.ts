@@ -125,10 +125,27 @@ export async function PUT(request: NextRequest) {
       return sessionResponse(empty, { ok: false, success: false, code: "INVALID_JSON", error: "Dữ liệu JSON không hợp lệ." }, 400);
     }
 
-    const password =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof (parsed as Record<string, unknown>).password === "string"
-        ? String((parsed as Record<string, unknown>).password)
+    const bodyObj =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+
+    const hasCurrentPassword = Boolean(bodyObj && Object.hasOwn(bodyObj, "currentPassword"));
+    const currentPassword =
+      hasCurrentPassword && typeof bodyObj?.currentPassword === "string"
+        ? bodyObj.currentPassword
         : "";
+
+    if (hasCurrentPassword && (currentPassword.length === 0 || currentPassword.length > 128)) {
+      return sessionResponse(
+        empty,
+        { ok: false, success: false, code: "CURRENT_PASSWORD_INVALID", error: "Vui lòng nhập mật khẩu hiện tại." },
+        400,
+      );
+    }
+
+    const password =
+      bodyObj && typeof bodyObj.password === "string" ? bodyObj.password : "";
 
     if (password.length < 8 || password.length > 128) {
       return sessionResponse(
@@ -148,11 +165,40 @@ export async function PUT(request: NextRequest) {
       );
     }
 
+    if (hasCurrentPassword) {
+      const userEmail = userData.user.email?.trim();
+      if (!userEmail) {
+        return sessionResponse(
+          session.response,
+          { ok: false, success: false, code: "CURRENT_PASSWORD_INVALID", error: "Không thể xác thực mật khẩu hiện tại cho tài khoản này." },
+          400,
+        );
+      }
+      const { error: verifyError } = await session.client.auth.signInWithPassword({
+        email: userEmail,
+        password: currentPassword,
+      });
+      if (verifyError) {
+        return sessionResponse(
+          session.response,
+          { ok: false, success: false, code: "CURRENT_PASSWORD_INVALID", error: "Mật khẩu hiện tại không chính xác." },
+          400,
+        );
+      }
+    }
+
     const { error: updateError } = await session.client.auth.updateUser({ password });
     if (updateError) {
       return sessionResponse(
         session.response,
-        { ok: false, success: false, code: "PASSWORD_UPDATE_FAILED", error: "Không thể cập nhật mật khẩu mới. Vui lòng yêu cầu liên kết mới." },
+        {
+          ok: false,
+          success: false,
+          code: "PASSWORD_UPDATE_FAILED",
+          error: hasCurrentPassword
+            ? "Không thể cập nhật mật khẩu mới. Vui lòng thử lại."
+            : "Không thể cập nhật mật khẩu mới. Vui lòng yêu cầu liên kết mới.",
+        },
         400,
       );
     }
@@ -160,7 +206,9 @@ export async function PUT(request: NextRequest) {
     return sessionResponse(session.response, {
       ok: true,
       success: true,
-      message: "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.",
+      message: hasCurrentPassword
+        ? "Đổi mật khẩu thành công."
+        : "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.",
     });
   } catch {
     return sessionResponse(

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useMemo, type FormEvent } from "react";
+import { useState, useEffect, useMemo, useRef, type FormEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   User,
@@ -23,6 +24,12 @@ import {
   ExternalLink,
   Phone,
   Mail,
+  QrCode,
+  Copy,
+  Check,
+  Lock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Header } from "@/components/sites/nari/header";
 import { Footer } from "@/components/sites/nari/footer";
@@ -97,6 +104,18 @@ const TIER_BADGE_STYLES: Record<UserTier, string> = {
   Gold: "border-amber-300/50 bg-amber-300/20 text-amber-200",
   Diamond: "border-[#e6d5c5]/60 bg-[#9e7656]/35 text-[#fff7ed]",
 };
+
+const VIETQR_BANK_ID = process.env.NEXT_PUBLIC_VIETQR_BANK_ID?.trim() || "MB";
+const VIETQR_ACCOUNT_NO = process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NO?.trim() || "0901234567";
+const VIETQR_ACCOUNT_NAME =
+  process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME?.trim() || "CONG TY CO PHAN MY PHAM NARI HOME";
+const VIETQR_TEMPLATE = process.env.NEXT_PUBLIC_VIETQR_TEMPLATE?.trim() || "compact2";
+
+function buildOrderVietQrUrl(orderCode: string, amount: number): string {
+  const addInfo = encodeURIComponent(orderCode);
+  const encodedName = encodeURIComponent(VIETQR_ACCOUNT_NAME);
+  return `https://img.vietqr.io/image/${VIETQR_BANK_ID}-${VIETQR_ACCOUNT_NO}-${VIETQR_TEMPLATE}.png?amount=${amount}&addInfo=${addInfo}&accountName=${encodedName}`;
+}
 
 function formatDateTime(iso: string): string {
   if (!iso) return "-";
@@ -187,8 +206,7 @@ function getMenuIcon(key: string) {
 
 export function CustomerPortalView({ initialSection = "tai-khoan", section }: CustomerPortalViewProps) {
   const router = useRouter();
-  const normalizedSection =
-    section === "dia-chi" ? "so-dia-chi" : section === "lich-hen" ? "don-hang" : section;
+  const normalizedSection = section === "dia-chi" ? "so-dia-chi" : section;
   const targetSection = normalizedSection || initialSection;
   const [activeSectionState, setActiveSectionState] = useState<string | null>(null);
   const [prevTargetSection, setPrevTargetSection] = useState(targetSection);
@@ -226,6 +244,17 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const [saveSuccessMsg, setSaveSuccessMsg] = useState("");
   const [saveErrorMsg, setSaveErrorMsg] = useState("");
   const [faqOpen, setFaqOpen] = useState<number | null>(0);
+  const [expandedQrOrderCode, setExpandedQrOrderCode] = useState<string | null>(null);
+  const [copiedOrderCode, setCopiedOrderCode] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
+  const [newPasswordInput, setNewPasswordInput] = useState("");
+  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordSuccessMsg, setPasswordSuccessMsg] = useState("");
+  const [passwordErrorMsg, setPasswordErrorMsg] = useState("");
 
   const faqs = useMemo(
     () => [
@@ -303,6 +332,7 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       window.removeEventListener(LOCATION_CHANGE_EVENT, syncLocalUi);
       window.removeEventListener("demo-cart-change", syncLocalUi);
       window.removeEventListener("storage", syncLocalUi);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -392,10 +422,11 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       setOrders((prev) =>
         prev.map((item) =>
           item.orderCode === order.orderCode
-            ? { ...item, status: "cancelled", statusLabel: "Đã hủy đơn" }
+            ? { ...item, status: "cancelled", statusLabel: "Đã hủy" }
             : item,
         ),
       );
+      setExpandedQrOrderCode((prev) => (prev === order.orderCode ? null : prev));
       setSaveSuccessMsg(`Đã hủy đơn hàng ${order.orderCode} thành công.`);
     } catch {
       setSaveErrorMsg("Lỗi kết nối máy chủ khi hủy đơn hàng.");
@@ -404,10 +435,75 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
     }
   }
 
+  async function handleCopyOrderCode(orderCode: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(orderCode);
+      }
+      setCopiedOrderCode(orderCode);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedOrderCode((prev) => (prev === orderCode ? null : prev));
+      }, 2500);
+    } catch {
+      setSaveErrorMsg("Không thể sao chép mã đơn tự động. Vui lòng sao chép thủ công.");
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setPasswordSuccessMsg("");
+    setPasswordErrorMsg("");
+
+    if (!currentPasswordInput) {
+      setPasswordErrorMsg("Vui lòng nhập mật khẩu hiện tại.");
+      return;
+    }
+    if (newPasswordInput.length < 8 || newPasswordInput.length > 128) {
+      setPasswordErrorMsg("Mật khẩu mới phải từ 8 đến 128 ký tự.");
+      return;
+    }
+    if (newPasswordInput !== confirmNewPasswordInput) {
+      setPasswordErrorMsg("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    if (newPasswordInput === currentPasswordInput) {
+      setPasswordErrorMsg("Mật khẩu mới không được trùng với mật khẩu hiện tại.");
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const res = await fetch("/api/auth/recovery", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: currentPasswordInput,
+          password: newPasswordInput,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setPasswordErrorMsg(data?.error || "Không thể đổi mật khẩu lúc này. Vui lòng thử lại.");
+        return;
+      }
+      setCurrentPasswordInput("");
+      setNewPasswordInput("");
+      setConfirmNewPasswordInput("");
+      setPasswordSuccessMsg(data.message || "Đổi mật khẩu thành công.");
+    } catch {
+      setPasswordErrorMsg("Lỗi kết nối máy chủ khi đổi mật khẩu.");
+    } finally {
+      setChangingPassword(false);
+    }
+  }
+
   function handleSelectSection(key: string) {
     setActiveSection(key);
     setSaveSuccessMsg("");
     setSaveErrorMsg("");
+    setPasswordSuccessMsg("");
+    setPasswordErrorMsg("");
   }
 
   const activeSectionLabel =
@@ -661,95 +757,232 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                 )}
 
                 {activeSection === "tai-khoan" && (
-                  <SectionCard
-                    title="Thông tin tài khoản"
-                    description="Thông tin hồ sơ được lưu trực tiếp trong cơ sở dữ liệu Nari Home."
-                  >
-                    <form onSubmit={handleSaveProfile} className="space-y-4 max-w-xl">
-                      <div>
-                        <label
-                          htmlFor="portal-email"
-                          className="block text-xs font-semibold text-[#5c493e] mb-1.5"
-                        >
-                          Email đăng nhập
-                        </label>
-                        <input
-                          id="portal-email"
-                          type="email"
-                          value={profile.email}
-                          disabled
-                          className="w-full rounded-xl border border-[#e6d5c5] bg-[#faf5f0] px-3.5 py-2.5 text-sm text-[#7c685c] cursor-not-allowed"
-                        />
-                      </div>
+                  <div className="space-y-5">
+                    <SectionCard
+                      title="Thông tin tài khoản"
+                      description="Thông tin hồ sơ được lưu trực tiếp trong cơ sở dữ liệu Nari Home."
+                    >
+                      <form onSubmit={handleSaveProfile} className="space-y-4 max-w-xl">
+                        <div>
+                          <label
+                            htmlFor="portal-email"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Email đăng nhập
+                          </label>
+                          <input
+                            id="portal-email"
+                            type="email"
+                            value={profile.email}
+                            disabled
+                            className="w-full rounded-xl border border-[#e6d5c5] bg-[#faf5f0] px-3.5 py-2.5 text-sm text-[#7c685c] cursor-not-allowed"
+                          />
+                        </div>
 
-                      <div>
-                        <label
-                          htmlFor="portal-fullname"
-                          className="block text-xs font-semibold text-[#5c493e] mb-1.5"
-                        >
-                          Họ và tên *
-                        </label>
-                        <input
-                          id="portal-fullname"
-                          type="text"
-                          required
-                          maxLength={160}
-                          value={fullNameInput}
-                          onChange={(e) => setFullNameInput(e.target.value)}
-                          placeholder="Nhập họ và tên của bạn"
-                          className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
-                        />
-                      </div>
+                        <div>
+                          <label
+                            htmlFor="portal-fullname"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Họ và tên *
+                          </label>
+                          <input
+                            id="portal-fullname"
+                            type="text"
+                            required
+                            maxLength={160}
+                            value={fullNameInput}
+                            onChange={(e) => setFullNameInput(e.target.value)}
+                            placeholder="Nhập họ và tên của bạn"
+                            className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
+                          />
+                        </div>
 
-                      <div>
-                        <label
-                          htmlFor="portal-phone"
-                          className="block text-xs font-semibold text-[#5c493e] mb-1.5"
-                        >
-                          Số điện thoại
-                        </label>
-                        <input
-                          id="portal-phone"
-                          type="tel"
-                          inputMode="numeric"
-                          pattern="(0[0-9]{9})?"
-                          title="Nhập 10 chữ số bắt đầu bằng 0"
-                          value={phoneInput}
-                          onChange={(e) => setPhoneInput(e.target.value)}
-                          placeholder="0901234567"
-                          className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
-                        />
-                      </div>
+                        <div>
+                          <label
+                            htmlFor="portal-phone"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Số điện thoại
+                          </label>
+                          <input
+                            id="portal-phone"
+                            type="tel"
+                            inputMode="numeric"
+                            pattern="(0[0-9]{9})?"
+                            title="Nhập 10 chữ số bắt đầu bằng 0"
+                            value={phoneInput}
+                            onChange={(e) => setPhoneInput(e.target.value)}
+                            placeholder="0901234567"
+                            className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
+                          />
+                        </div>
 
-                      <div>
-                        <label
-                          htmlFor="portal-address"
-                          className="block text-xs font-semibold text-[#5c493e] mb-1.5"
-                        >
-                          Địa chỉ mặc định
-                        </label>
-                        <textarea
-                          id="portal-address"
-                          rows={3}
-                          maxLength={500}
-                          value={addressInput}
-                          onChange={(e) => setAddressInput(e.target.value)}
-                          placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
-                          className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
-                        />
-                      </div>
+                        <div>
+                          <label
+                            htmlFor="portal-address"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Địa chỉ mặc định
+                          </label>
+                          <textarea
+                            id="portal-address"
+                            rows={3}
+                            maxLength={500}
+                            value={addressInput}
+                            onChange={(e) => setAddressInput(e.target.value)}
+                            placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
+                            className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
+                          />
+                        </div>
 
-                      <div className="pt-1">
-                        <button
-                          type="submit"
-                          disabled={saving}
-                          className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1e1b18] disabled:opacity-50"
-                        >
-                          {saving ? "Đang lưu..." : "Lưu thay đổi"}
-                        </button>
-                      </div>
-                    </form>
-                  </SectionCard>
+                        <div className="pt-1">
+                          <button
+                            type="submit"
+                            disabled={saving}
+                            className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1e1b18] disabled:opacity-50"
+                          >
+                            {saving ? "Đang lưu..." : "Lưu thay đổi"}
+                          </button>
+                        </div>
+                      </form>
+                    </SectionCard>
+
+                    <SectionCard
+                      title="Đổi mật khẩu"
+                      description="Xác thực mật khẩu hiện tại trước khi cập nhật mật khẩu mới cho tài khoản."
+                    >
+                      <form
+                        onSubmit={(e) => void handleChangePassword(e)}
+                        className="space-y-4 max-w-xl"
+                      >
+                        {passwordSuccessMsg && (
+                          <div
+                            role="status"
+                            className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+                          >
+                            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                            <span>{passwordSuccessMsg}</span>
+                          </div>
+                        )}
+                        {passwordErrorMsg && (
+                          <div
+                            role="alert"
+                            className="flex items-center gap-2.5 rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                          >
+                            <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                            <span>{passwordErrorMsg}</span>
+                          </div>
+                        )}
+
+                        <div>
+                          <label
+                            htmlFor="portal-current-password"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Mật khẩu hiện tại *
+                          </label>
+                          <div className="relative">
+                            <Lock
+                              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9e7656]"
+                              aria-hidden="true"
+                            />
+                            <input
+                              id="portal-current-password"
+                              type={showPasswords ? "text" : "password"}
+                              autoComplete="current-password"
+                              required
+                              maxLength={128}
+                              value={currentPasswordInput}
+                              onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                              disabled={changingPassword}
+                              placeholder="Nhập mật khẩu hiện tại"
+                              className="w-full rounded-xl border border-[#d9c5b2] bg-white py-2.5 pl-10 pr-11 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25 disabled:opacity-60"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPasswords((prev) => !prev)}
+                              aria-label={showPasswords ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                              disabled={changingPassword}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#6e5a4f] transition hover:text-[#3d2e24]"
+                            >
+                              {showPasswords ? (
+                                <EyeOff className="h-4 w-4" />
+                              ) : (
+                                <Eye className="h-4 w-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="portal-new-password"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Mật khẩu mới *
+                          </label>
+                          <div className="relative">
+                            <Lock
+                              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9e7656]"
+                              aria-hidden="true"
+                            />
+                            <input
+                              id="portal-new-password"
+                              type={showPasswords ? "text" : "password"}
+                              autoComplete="new-password"
+                              required
+                              minLength={8}
+                              maxLength={128}
+                              value={newPasswordInput}
+                              onChange={(e) => setNewPasswordInput(e.target.value)}
+                              disabled={changingPassword}
+                              placeholder="Tối thiểu 8 ký tự"
+                              className="w-full rounded-xl border border-[#d9c5b2] bg-white py-2.5 pl-10 pr-3.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25 disabled:opacity-60"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="portal-confirm-new-password"
+                            className="block text-xs font-semibold text-[#5c493e] mb-1.5"
+                          >
+                            Xác nhận mật khẩu mới *
+                          </label>
+                          <div className="relative">
+                            <Lock
+                              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9e7656]"
+                              aria-hidden="true"
+                            />
+                            <input
+                              id="portal-confirm-new-password"
+                              type={showPasswords ? "text" : "password"}
+                              autoComplete="new-password"
+                              required
+                              minLength={8}
+                              maxLength={128}
+                              value={confirmNewPasswordInput}
+                              onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
+                              disabled={changingPassword}
+                              placeholder="Nhập lại mật khẩu mới"
+                              className="w-full rounded-xl border border-[#d9c5b2] bg-white py-2.5 pl-10 pr-3.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25 disabled:opacity-60"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="pt-1">
+                          <button
+                            type="submit"
+                            disabled={changingPassword}
+                            className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1e1b18] disabled:opacity-50"
+                          >
+                            {changingPassword ? "Đang cập nhật..." : "Cập nhật mật khẩu"}
+                          </button>
+                        </div>
+                      </form>
+                    </SectionCard>
+                  </div>
                 )}
 
                 {activeSection === "don-hang" && (
@@ -784,6 +1017,12 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                       <div className="space-y-4">
                         {orders.map((order) => {
                           const paymentMeta = getPaymentStatusMeta(order.paymentStatus);
+                          const canShowVietQr =
+                            order.status === "pending" &&
+                            order.paymentStatus === "unpaid" &&
+                            order.paymentMethod.toLowerCase().includes("vietqr");
+                          const isQrExpanded = canShowVietQr && expandedQrOrderCode === order.orderCode;
+                          const isCopied = copiedOrderCode === order.orderCode;
                           return (
                             <article
                               key={order.id}
@@ -840,8 +1079,28 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+                                  {canShowVietQr && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedQrOrderCode((prev) =>
+                                          prev === order.orderCode ? null : order.orderCode,
+                                        )
+                                      }
+                                      aria-expanded={isQrExpanded}
+                                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#b86b4b] bg-[#faf5f0] px-3 py-1.5 text-xs font-semibold text-[#b86b4b] transition hover:bg-[#b86b4b] hover:text-white"
+                                    >
+                                      <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        {isQrExpanded
+                                          ? "Ẩn mã VietQR"
+                                          : "Hiển thị mã VietQR thanh toán"}
+                                      </span>
+                                    </button>
+                                  )}
+
                                   <Link
-                                    href="/tra-cuu-don-hang"
+                                    href={`/tra-cuu-don-hang?code=${encodeURIComponent(order.orderCode)}`}
                                     className="inline-flex items-center gap-1 rounded-xl border border-[#d9c5b2] bg-white px-3 py-1.5 text-xs font-semibold text-[#5c493e] transition hover:border-[#9e7656] hover:bg-[#faf5f0]"
                                   >
                                     <span>Tra cứu chi tiết</span>
@@ -865,6 +1124,78 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                                   </span>
                                 </div>
                               </div>
+
+                              {isQrExpanded && (
+                                <div className="rounded-xl border border-[#e6d5c5] bg-[#faf5f0] p-4">
+                                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                                    <div className="shrink-0 self-center sm:self-start rounded-xl border border-[#e6d5c5] bg-white p-2">
+                                      <Image
+                                        src={buildOrderVietQrUrl(order.orderCode, order.totalAmount)}
+                                        alt={`Mã VietQR thanh toán đơn ${order.orderCode}`}
+                                        width={184}
+                                        height={184}
+                                        unoptimized
+                                        className="rounded-lg bg-white"
+                                      />
+                                    </div>
+                                    <div className="min-w-0 flex-1 space-y-2 text-xs text-[#5c493e]">
+                                      <div className="text-sm font-bold text-[#3d2e24]">
+                                        Quét mã VietQR để thanh toán đơn {order.orderCode}
+                                      </div>
+                                      <div className="space-y-1">
+                                        <div>
+                                          Ngân hàng:{" "}
+                                          <strong className="text-[#3d2e24]">{VIETQR_BANK_ID}</strong>
+                                          {" · "}STK:{" "}
+                                          <strong className="font-mono text-[#3d2e24]">
+                                            {VIETQR_ACCOUNT_NO}
+                                          </strong>
+                                        </div>
+                                        <div>
+                                          Chủ tài khoản:{" "}
+                                          <strong className="text-[#3d2e24]">
+                                            {VIETQR_ACCOUNT_NAME}
+                                          </strong>
+                                        </div>
+                                        <div>
+                                          Số tiền cần thanh toán:{" "}
+                                          <strong className="text-sm text-[#b86b4b]">
+                                            {money(order.totalAmount)}
+                                          </strong>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                                        <span>Nội dung chuyển khoản:</span>
+                                        <code className="rounded-lg border border-[#d9c5b2] bg-white px-2.5 py-1 font-mono font-bold text-[#3d2e24]">
+                                          {order.orderCode}
+                                        </code>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleCopyOrderCode(order.orderCode)}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-[#d9c5b2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:border-[#9e7656] hover:bg-[#f6ece3]"
+                                        >
+                                          {isCopied ? (
+                                            <>
+                                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                              <span>Đã sao chép</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="w-3.5 h-3.5 text-[#9e7656]" />
+                                              <span>Sao chép mã đơn</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+
+                                      <p className="text-[11px] text-[#7c685c] leading-relaxed">
+                                        Vui lòng giữ nguyên nội dung chuyển khoản là mã đơn hàng để hệ thống đối soát và xác nhận thanh toán nhanh nhất.
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
                             </article>
                           );
                         })}

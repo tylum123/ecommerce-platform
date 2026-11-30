@@ -29,25 +29,34 @@ interface DrawerProductSummary {
   image?: string;
 }
 
-let cachedProductsBySlug: Record<string, DrawerProductSummary> | null = null;
-let inflightCatalogFetch: Promise<Record<string, DrawerProductSummary>> | null = null;
+const MAX_SLUGS_PER_REQUEST = 50;
+const cachedProductsBySlug: Record<string, DrawerProductSummary> = {};
+const resolvedSlugs = new Set<string>();
+const inflightSlugRequests = new Map<string, Promise<void>>();
 
-async function loadProductsBySlug(): Promise<Record<string, DrawerProductSummary>> {
-  if (cachedProductsBySlug) return cachedProductsBySlug;
-  if (inflightCatalogFetch) return inflightCatalogFetch;
-  inflightCatalogFetch = fetch("/api/products?limit=200", { cache: "no-store" })
+async function fetchSlugChunk(chunk: readonly string[]): Promise<void> {
+  const key = [...chunk].sort().join(",");
+  const existing = inflightSlugRequests.get(key);
+  if (existing) return existing;
+
+  const request = fetch(`/api/products?slugs=${encodeURIComponent(chunk.join(","))}`, {
+    cache: "no-store",
+  })
     .then(async (response) => {
-      if (!response.ok) return {};
+      if (!response.ok) return;
       const payload: unknown = await response.json().catch(() => null);
-      const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
-      const data = record?.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : null;
+      const record =
+        payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+      const data =
+        record?.data && typeof record.data === "object"
+          ? (record.data as Record<string, unknown>)
+          : null;
       const items = Array.isArray(data?.items) ? data.items : [];
-      const next: Record<string, DrawerProductSummary> = {};
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
         const item = raw as Record<string, unknown>;
         if (typeof item.slug !== "string" || typeof item.name !== "string") continue;
-        next[item.slug] = {
+        cachedProductsBySlug[item.slug] = {
           slug: item.slug,
           name: item.name,
           brand: typeof item.brand === "string" ? item.brand : "Nari Home",
@@ -55,14 +64,38 @@ async function loadProductsBySlug(): Promise<Record<string, DrawerProductSummary
           image: typeof item.image === "string" ? item.image : undefined,
         };
       }
-      cachedProductsBySlug = next;
-      return next;
+      for (const slug of chunk) {
+        resolvedSlugs.add(slug);
+      }
     })
-    .catch(() => ({}))
+    .catch(() => {})
     .finally(() => {
-      inflightCatalogFetch = null;
+      inflightSlugRequests.delete(key);
     });
-  return inflightCatalogFetch;
+
+  inflightSlugRequests.set(key, request);
+  return request;
+}
+
+function findMissingSlugs(slugs: readonly string[]): string[] {
+  const unique = Array.from(new Set(slugs.map((slug) => slug.trim()).filter(Boolean)));
+  return unique.filter((slug) => !resolvedSlugs.has(slug));
+}
+
+async function loadProductsForSlugs(
+  slugs: readonly string[],
+): Promise<Record<string, DrawerProductSummary>> {
+  const missing = findMissingSlugs(slugs);
+  if (missing.length === 0) {
+    return { ...cachedProductsBySlug };
+  }
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < missing.length; i += MAX_SLUGS_PER_REQUEST) {
+    chunks.push(missing.slice(i, i + MAX_SLUGS_PER_REQUEST));
+  }
+  await Promise.all(chunks.map((chunk) => fetchSlugChunk(chunk)));
+  return { ...cachedProductsBySlug };
 }
 
 function fallbackProductLabel(slug: string): DrawerProductSummary {
@@ -100,27 +133,34 @@ export function StorefrontCartDrawer() {
     [cartSnapshot],
   );
   const [catalogMap, setCatalogMap] = useState<Record<string, DrawerProductSummary>>(
-    () => cachedProductsBySlug ?? {},
+    () => ({ ...cachedProductsBySlug }),
   );
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [toast, setToast] = useState<CartToastDetail | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const ensureCatalogLoaded = useCallback(async () => {
-    if (cachedProductsBySlug) {
-      setCatalogMap(cachedProductsBySlug);
+  const ensureCatalogLoaded = useCallback(async (slugs: readonly string[]) => {
+    const missing = findMissingSlugs(slugs);
+    if (missing.length === 0) {
+      setCatalogMap({ ...cachedProductsBySlug });
       return;
     }
     setLoadingCatalog(true);
-    const map = await loadProductsBySlug();
-    setCatalogMap(map);
-    setLoadingCatalog(false);
+    try {
+      const map = await loadProductsForSlugs(missing);
+      setCatalogMap(map);
+    } finally {
+      setLoadingCatalog(false);
+    }
   }, []);
 
   useEffect(() => {
     const handleOpenDrawer = () => {
       setOpen(true);
-      void ensureCatalogLoaded();
+      const currentSlugs = readCart().map((entry) => entry.slug);
+      if (currentSlugs.length > 0) {
+        void ensureCatalogLoaded(currentSlugs);
+      }
     };
     const handleToast = (event: Event) => {
       const detail = (event as CustomEvent<CartToastDetail>).detail;
@@ -147,6 +187,23 @@ export function StorefrontCartDrawer() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [ensureCatalogLoaded]);
+
+  const cartSlugs = useMemo(() => items.map((entry) => entry.slug), [items]);
+
+  useEffect(() => {
+    if (!open || cartSlugs.length === 0) return;
+    const missing = findMissingSlugs(cartSlugs);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void loadProductsForSlugs(missing).then((map) => {
+      if (!cancelled) {
+        setCatalogMap(map);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, cartSlugs]);
 
   const resolvedRows = useMemo(
     () =>
@@ -202,7 +259,10 @@ export function StorefrontCartDrawer() {
                 onClick={() => {
                   setToast(null);
                   setOpen(true);
-                  void ensureCatalogLoaded();
+                  const currentSlugs = readCart().map((entry) => entry.slug);
+                  if (currentSlugs.length > 0) {
+                    void ensureCatalogLoaded(currentSlugs);
+                  }
                 }}
                 className="rounded bg-[#b86b4b] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#a2583a]"
               >

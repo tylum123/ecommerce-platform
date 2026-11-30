@@ -8,6 +8,10 @@ import { BrandProducts } from "@/components/sites/nari/brand-products";
 import { getAllCatalogProducts } from "@/lib/catalog";
 import { notFound } from "next/navigation";
 
+function normalizeBrandSlug(value: string): string {
+  return value.replace(/\.html$/i, "").trim().toLowerCase();
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -15,7 +19,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const liveCatalog = await readStorefrontCatalog();
-  const brand = liveCatalog.references?.brands.find(item => item.slug === slug);
+  const normalizedTarget = normalizeBrandSlug(slug);
+  const brand = liveCatalog.references?.brands.find(
+    (item) => item.slug === slug || normalizeBrandSlug(item.slug) === normalizedTarget,
+  );
   if (!brand) {
     return { title: "Thương hiệu", robots: { index: false, follow: false } };
   }
@@ -51,11 +58,14 @@ export default async function BrandPage({
   const { slug } = await params;
   const { tab } = await searchParams;
   const liveCatalog = await readStorefrontCatalog();
-  const brand = liveCatalog.references?.brands.find(item => item.slug === slug);
+  const normalizedTarget = normalizeBrandSlug(slug);
+  const brand = liveCatalog.references?.brands.find(
+    (item) => item.slug === slug || normalizeBrandSlug(item.slug) === normalizedTarget,
+  );
   if (!brand) notFound();
   const items = getAllCatalogProducts(liveCatalog).filter(product => product.brandId === brand.id);
   return <>
-    <Header />
+    <Header liveCatalog={liveCatalog} />
     <main className="wrap brand-detail-page">
       <div className="breadcrumbs"><Link href="/">Trang chủ</Link> › <Link href="/thuong-hieu">Thương hiệu</Link> › {brand.label}</div>
       <div className="brand-detail-heading">

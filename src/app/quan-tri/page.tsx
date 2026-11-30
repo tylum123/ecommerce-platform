@@ -10,6 +10,7 @@ import {
   isStaffOrAdminRole,
   type AuthSessionUser,
 } from "@/lib/auth";
+import { getRolePermissions } from "@/lib/server/access-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +56,7 @@ export default async function QuanTriPage() {
       return <AdminAccessDenied user={user} />;
     }
 
-    return <AdminErpLoader initialSession={user} />;
+    return <AdminErpLoader initialSession={user} permissions={getRolePermissions(user.role)} />;
   }
 
   const cookieStore = await cookies();
@@ -82,5 +83,5 @@ export default async function QuanTriPage() {
     return <AdminAccessDenied user={user} />;
   }
 
-  return <AdminErpLoader />;
+  return <AdminErpLoader permissions={getRolePermissions(session.role)} />;
 }

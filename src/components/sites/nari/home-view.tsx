@@ -16,6 +16,7 @@ import {
 } from "@/lib/smooth-image";
 import {
   ShoppingCart,
+  User,
   UserRound,
   MapPin,
   ChevronLeft,
@@ -227,7 +228,7 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
 
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
       <main className="wrap">
         <div className={hasSideBanners ? "hero-layout" : "hero-layout hero-layout--single"}>
           {(() => {
@@ -626,7 +627,7 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
           </button>
         )}
         <button onClick={() => window.dispatchEvent(new Event("nari-open-account"))} aria-label="Tài khoản">
-          <Heart size={18} />
+          <User size={18} />
         </button>
         <a href="#flash" aria-label="Khuyến mãi">
           <Gift size={18} />

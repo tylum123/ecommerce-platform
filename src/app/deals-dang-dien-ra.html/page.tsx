@@ -29,14 +29,14 @@ export default async function DealsPage({
 
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
       <main className="wrap deals-page">
         <div className="breadcrumbs">
           <Link href="/">Trang chủ</Link> › Flash Deal
         </div>
-        <h1>ϟ FLASH DEAL</h1>
+        <h1>FLASH DEAL NARI HOME</h1>
         <p className="deals-notice">
-          Sản phẩm và giá là dữ liệu ảnh chụp ngày 13/11/2026; không phản ánh chương trình khuyến mãi hiện tại. Giỏ hàng là mô phỏng frontend.
+          Ưu đãi Flash Deal chính hãng Nari Home — Giá và khuyến mãi được cập nhật trực tiếp từ hệ thống.
         </p>
         <nav className="deals-filters" aria-label="Danh mục deals">
           {filters.map(filter => {
@@ -54,7 +54,7 @@ export default async function DealsPage({
             );
           })}
         </nav>
-        {!selected && <p>Danh mục này chưa có trong dữ liệu mẫu.</p>}
+        {!selected && <p>Danh mục này hiện chưa có chương trình ưu đãi.</p>}
         <DealsList items={items} />
       </main>
       <Footer />

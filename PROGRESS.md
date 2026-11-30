@@ -1,5 +1,12 @@
 # Tiến độ dự án E-Commerce Platform (Nari Home) & Quản Trị Doanh Nghiệp
 
+## Checkpoint 30/11/2026 (Wave P1 Hoàn Tất & Deploy Live `e2862ce6` lên `https://narihome.io.vn`)
+
+- **Storefront & Discovery (Track 1):** Tìm kiếm không dấu tiếng Việt (`src/lib/text-search.ts`), Mega Menu & Facets PostgreSQL động (`header.tsx`, `category-facets.ts`, `catalog-view.tsx`), sửa dead links `/thuong-hieu/*` & `/tim-kiem`, nối sản phẩm live cho Campaign/Tag, viết lại 8 bài Cẩm nang Nari Home dùng ảnh local & hỗ trợ `/cam-nang/[slug]`.
+- **Customer Portal & Mini Cart (Track 2):** Whitelist 7 section `/khach-hang/[section]` (`404` cho `lich-hen`/slug lạ), link tra cứu `?code=`, hiện VietQR cho đơn chờ thanh toán, form Đổi mật khẩu xác thực mật khẩu cũ, và Mini Cart Drawer fetch theo `/api/products?slugs=...`.
+- **Admin ERP & CMS (Track 3):** Chống orphan user bằng pre-validation + rollback `deleteUser`, RBAC/KPI theo quyền thực tế ở `/quan-tri`, timeline lịch sử đơn hàng `order_events`, bộ lọc chi nhánh, và nút upload ảnh trực tiếp trong Banner Editor.
+- **Kiểm chứng & Deploy Live:** `node --test test/*.mjs test/*.cjs` (**116 pass, 0 fail, 0 skipped**), `typecheck` (`0` lỗi), `lint` (`0` lỗi), `cf:build` + `wrangler deploy` **PASS** (`Version ID: e2862ce6-887e-4433-8b2c-a113e9abf3b5`) và Live HTTPS probes trên `https://narihome.io.vn` đạt 100%.
+
 ## Checkpoint 30/11/2026 (Wave P0 Hoàn Tất — ACID Kho/Webhook, Checkout/SEO Hardening & 111/111 Test PGlite)
 
 - **ACID Tồn kho & Webhook:** Bắt buộc `branchId` khi đặt đơn, trừ `total_stock` + `reserved_stock` khi `delivered`, hoàn/nhập kho khi `returned` hoặc webhook `refunded`, chuẩn hóa `inventory_movements` về `available_stock`, vá CRLF `eventId`/`orderCode`.

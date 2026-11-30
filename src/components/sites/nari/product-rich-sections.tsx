@@ -186,13 +186,15 @@ export function ProductRichSections({
     () => detail.ratingSummary
   );
 
+  type FeedbackNotice = { type: "success" | "error"; text: string } | null;
+
   // Review Form state
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [reviewAuthor, setReviewAuthor] = useState("");
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
-  const [reviewSuccessMsg, setReviewSuccessMsg] = useState("");
+  const [reviewNotice, setReviewNotice] = useState<FeedbackNotice>(null);
 
   // Q&A Comments state with real-time addition
   const [commentsList] = useState<ProductCommentItem[]>(
@@ -204,7 +206,7 @@ export function ProductRichSections({
   const [qaAuthor, setQaAuthor] = useState("");
   const [qaQuestion, setQaQuestion] = useState("");
   const [qaSubmitting, setQaSubmitting] = useState(false);
-  const [qaSuccessMsg, setQaSuccessMsg] = useState("");
+  const [qaNotice, setQaNotice] = useState<FeedbackNotice>(null);
 
   // Filter reviews by star if selected
   const filteredReviews =
@@ -229,15 +231,18 @@ export function ProductRichSections({
     e.preventDefault();
     if (reviewSubmitting || !reviewAuthor.trim() || !reviewComment.trim()) return;
     setReviewSubmitting(true);
-    setReviewSuccessMsg("");
+    setReviewNotice(null);
     try {
       await submitFeedback("review", { author: reviewAuthor.trim(), rating: reviewRating, comment: reviewComment.trim() });
-      setReviewSuccessMsg("Máy chủ đã tiếp nhận đánh giá để xử lý.");
+      setReviewNotice({ type: "success", text: "Máy chủ đã tiếp nhận đánh giá để xử lý." });
       setReviewAuthor("");
       setReviewComment("");
       setShowReviewForm(false);
     } catch (error) {
-      setReviewSuccessMsg(error instanceof Error ? error.message : "Không thể kết nối. Đánh giá chưa được gửi.");
+      setReviewNotice({
+        type: "error",
+        text: error instanceof Error ? error.message : "Không thể kết nối. Đánh giá chưa được gửi.",
+      });
     } finally {
       setReviewSubmitting(false);
     }
@@ -247,15 +252,18 @@ export function ProductRichSections({
     e.preventDefault();
     if (qaSubmitting || !qaAuthor.trim() || !qaQuestion.trim()) return;
     setQaSubmitting(true);
-    setQaSuccessMsg("");
+    setQaNotice(null);
     try {
       await submitFeedback("comment", { author: qaAuthor.trim(), content: qaQuestion.trim() });
-      setQaSuccessMsg("Máy chủ đã tiếp nhận câu hỏi để xử lý.");
+      setQaNotice({ type: "success", text: "Máy chủ đã tiếp nhận câu hỏi để xử lý." });
       setQaAuthor("");
       setQaQuestion("");
       setShowQaForm(false);
     } catch (error) {
-      setQaSuccessMsg(error instanceof Error ? error.message : "Không thể kết nối. Câu hỏi chưa được gửi.");
+      setQaNotice({
+        type: "error",
+        text: error instanceof Error ? error.message : "Không thể kết nối. Câu hỏi chưa được gửi.",
+      });
     } finally {
       setQaSubmitting(false);
     }
@@ -640,19 +648,24 @@ export function ProductRichSections({
             </form>
           )}
 
-          {reviewSuccessMsg && (
+          {reviewNotice && (
             <div
               style={{
                 padding: "10px 14px",
-                background: "#f0fdf4",
-                border: "1px solid #86efac",
-                color: "#166534",
+                background: reviewNotice.type === "error" ? "#fef2f2" : "#f0fdf4",
+                border:
+                  reviewNotice.type === "error"
+                    ? "1px solid #fecaca"
+                    : "1px solid #86efac",
+                color: reviewNotice.type === "error" ? "#991b1b" : "#166534",
                 borderRadius: 6,
                 fontSize: 13,
                 marginBottom: 16,
               }}
             >
-              <span role="status">{reviewSuccessMsg}</span>
+              <span role={reviewNotice.type === "error" ? "alert" : "status"}>
+                {reviewNotice.text}
+              </span>
             </div>
           )}
 
@@ -975,19 +988,24 @@ export function ProductRichSections({
         )}
 
         <div id="product-questions" />
-        {qaSuccessMsg && (
+        {qaNotice && (
           <div
             style={{
               padding: "10px 14px",
-              background: "#f0fdf4",
-              border: "1px solid #86efac",
-              color: "#166534",
+              background: qaNotice.type === "error" ? "#fef2f2" : "#f0fdf4",
+              border:
+                qaNotice.type === "error"
+                  ? "1px solid #fecaca"
+                  : "1px solid #86efac",
+              color: qaNotice.type === "error" ? "#991b1b" : "#166534",
               borderRadius: 6,
               fontSize: 13,
               marginBottom: 16,
             }}
           >
-            <span role="status">{qaSuccessMsg}</span>
+            <span role={qaNotice.type === "error" ? "alert" : "status"}>
+              {qaNotice.text}
+            </span>
           </div>
         )}
 

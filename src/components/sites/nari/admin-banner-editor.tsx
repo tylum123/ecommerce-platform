@@ -1,12 +1,25 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, ImageIcon, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ImageIcon,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import type { LiveBannerItem, LiveCatalogOverridesState } from "@/lib/live-catalog";
 import { EmptyStateCard, SectionCard, StatusBadge } from "@/components/sites/nari/portal/portal-ui";
 
 type Banners = LiveCatalogOverridesState["banners"];
 type BannerGroup = keyof Banners;
+
+const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_BANNER_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const inputClass =
   "mt-1.5 w-full rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/50 px-3.5 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c877a] transition focus:border-[#b86b4b] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/15 disabled:cursor-not-allowed disabled:bg-[#f6ece3]/60 disabled:opacity-70";
@@ -22,6 +35,10 @@ export function AdminBannerEditor({
 }) {
   const [banners, setBanners] = useState(initialBanners);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [uploadingBannerId, setUploadingBannerId] = useState<string | null>(null);
+
+  const isBusy = disabled || uploadingBannerId !== null;
 
   function updateBanner(
     group: BannerGroup,
@@ -35,6 +52,62 @@ export function AdminBannerEditor({
         i === index ? { ...banner, [field]: value } : banner,
       ),
     }));
+  }
+
+  async function uploadBannerImage(
+    group: BannerGroup,
+    index: number,
+    bannerId: string,
+    file: File | undefined,
+  ) {
+    if (!file) return;
+    setError("");
+    setNotice("");
+
+    if (!ALLOWED_IMAGE_TYPES.has(file.type) || file.size <= 0 || file.size > MAX_BANNER_IMAGE_BYTES) {
+      setError("Chỉ nhận ảnh JPEG, PNG hoặc WebP dung lượng tối đa 5 MB.");
+      return;
+    }
+
+    setUploadingBannerId(bannerId);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/admin/upload", {
+        method: "POST",
+        body: formData,
+        cache: "no-store",
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        url?: string;
+        error?: string;
+      };
+
+      if (!response.ok || data.ok !== true) {
+        if (response.status === 401) {
+          throw new Error("Phiên đăng nhập chưa hợp lệ để tải ảnh lên Storage.");
+        }
+        if (response.status === 403) {
+          throw new Error("Bạn không có quyền tải ảnh lên Storage.");
+        }
+        if (response.status === 413) {
+          throw new Error("Dung lượng ảnh vượt quá giới hạn 5 MB.");
+        }
+        throw new Error(data.error || "Không thể tải ảnh banner lên. Vui lòng thử lại.");
+      }
+
+      if (typeof data.url !== "string" || !/^https:\/\//.test(data.url)) {
+        throw new Error("Máy chủ chưa trả về đường dẫn ảnh HTTPS hợp lệ.");
+      }
+
+      updateBanner(group, index, "src", data.url);
+      setNotice("Đã tải ảnh lên Storage và tự động điền URL. Nhấn “Lưu banner” để áp dụng.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Không thể tải ảnh banner lên.");
+    } finally {
+      setUploadingBannerId(null);
+    }
   }
 
   function addBanner(group: BannerGroup) {
@@ -58,6 +131,7 @@ export function AdminBannerEditor({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    setNotice("");
     const validUrl = (value: string) => {
       if ([...value].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)) {
         return false;
@@ -102,9 +176,17 @@ export function AdminBannerEditor({
           {error}
         </div>
       )}
+      {notice && (
+        <div
+          role="status"
+          className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+        >
+          {notice}
+        </div>
+      )}
 
       <form onSubmit={save}>
-        <fieldset disabled={disabled} className="space-y-6">
+        <fieldset disabled={isBusy} className="space-y-6">
           {(["heroSlides", "sideBanners"] as const).map((group) => {
             const groupLabel = group === "heroSlides" ? "Banner chính (Hero Slides)" : "Banner bên cạnh (Side Banners)";
             return (
@@ -191,16 +273,49 @@ export function AdminBannerEditor({
                         </div>
 
                         <div className="grid gap-3.5 sm:grid-cols-2">
-                          <label className="text-xs font-semibold text-[#5c493e]">
-                            Đường dẫn ảnh
+                          <div className="text-xs font-semibold text-[#5c493e]">
+                            <div className="flex items-center justify-between gap-2">
+                              <label htmlFor={`banner-src-${banner.id}`}>Đường dẫn ảnh</label>
+                              <label
+                                className={`inline-flex items-center gap-1.5 rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition ${
+                                  isBusy
+                                    ? "cursor-not-allowed opacity-50"
+                                    : "cursor-pointer hover:border-[#b86b4b] hover:bg-[#f6ece3]"
+                                }`}
+                              >
+                                {uploadingBannerId === banner.id ? (
+                                  <>
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#b86b4b]" />
+                                    <span>Đang tải…</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Upload className="h-3.5 w-3.5 text-[#b86b4b]" />
+                                    <span>Tải ảnh lên</span>
+                                  </>
+                                )}
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp"
+                                  disabled={isBusy}
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    void uploadBannerImage(group, index, banner.id, file);
+                                  }}
+                                />
+                              </label>
+                            </div>
                             <input
+                              id={`banner-src-${banner.id}`}
                               required
                               value={banner.src}
                               onChange={(e) => updateBanner(group, index, "src", e.target.value)}
                               placeholder="https://... hoặc /sites/nari/..."
                               className={inputClass}
                             />
-                          </label>
+                          </div>
                           <label className="text-xs font-semibold text-[#5c493e]">
                             Liên kết khi bấm
                             <input
@@ -233,17 +348,18 @@ export function AdminBannerEditor({
           <div className="flex flex-wrap items-center gap-3 border-t border-[#efe2d4] pt-4">
             <button
               type="submit"
-              disabled={disabled}
+              disabled={isBusy}
               className="inline-flex items-center gap-2 rounded-xl bg-[#3d2e24] px-5 py-2.5 text-sm font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
-              <span>{disabled ? "Đang xử lý…" : "Lưu banner"}</span>
+              <span>{isBusy ? "Đang xử lý…" : "Lưu banner"}</span>
             </button>
             <button
               type="button"
               onClick={() => {
                 setBanners(initialBanners);
                 setError("");
+                setNotice("");
               }}
               className="inline-flex items-center gap-2 rounded-xl border border-[#e6d5c5] bg-white px-4 py-2.5 text-sm font-medium text-[#5c493e] transition hover:bg-[#faf5f0]"
             >

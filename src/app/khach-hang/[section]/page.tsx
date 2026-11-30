@@ -1,9 +1,19 @@
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { CustomerPortalView } from "@/components/sites/nari/customer-portal-view";
 import { AUTH_COOKIE_NAME, verifySignedSessionToken } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
+
+const VALID_CUSTOMER_SECTIONS = new Set([
+  "tai-khoan",
+  "don-hang",
+  "so-dia-chi",
+  "diem-thuong",
+  "uu-dai",
+  "yeu-thich",
+  "hoi-dap",
+]);
 
 export default async function CustomerSectionPage({
   params,
@@ -11,6 +21,9 @@ export default async function CustomerSectionPage({
   params: Promise<{ section: string }>;
 }) {
   const { section } = await params;
+  if (!VALID_CUSTOMER_SECTIONS.has(section)) {
+    notFound();
+  }
   const cookieStore = await cookies();
 
   if (process.env.NARI_AUTH_ENABLED === "true") {

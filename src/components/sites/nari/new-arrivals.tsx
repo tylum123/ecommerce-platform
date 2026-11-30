@@ -30,7 +30,32 @@ export function NewArrivals({ initialSort, liveCatalog }: { initialSort: string;
   const [range, setRange] = useState<[number, number]>([0, Infinity]);
   const [error, setError] = useState("");
   const brands = [...new Set(snapshot.map(item => item.brand))].filter(Boolean);
-  const items = snapshot.filter(item => (!brand || item.brand === brand) && amount(item.price) >= range[0] && amount(item.price) <= range[1]).slice().sort((a, b) => sort === "price_asc" ? amount(a.price) - amount(b.price) : sort === "price_desc" ? amount(b.price) - amount(a.price) : 0);
+  const items = snapshot
+    .filter(item => (!brand || item.brand === brand) && amount(item.price) >= range[0] && amount(item.price) <= range[1])
+    .slice()
+    .sort((a, b) => {
+      if (sort === "price_asc") return amount(a.price) - amount(b.price);
+      if (sort === "price_desc") return amount(b.price) - amount(a.price);
+      if (sort === "topsale") {
+        const aMeta = liveCatalog?.products[a.slug];
+        const bMeta = liveCatalog?.products[b.slug];
+        const aSold = aMeta?.sold ?? 0;
+        const bSold = bMeta?.sold ?? 0;
+        if (bSold !== aSold) return bSold - aSold;
+        const aDiscount =
+          aMeta?.sale ??
+          (a.numericOld > a.numericPrice
+            ? Math.round(((a.numericOld - a.numericPrice) / a.numericOld) * 100)
+            : 0);
+        const bDiscount =
+          bMeta?.sale ??
+          (b.numericOld > b.numericPrice
+            ? Math.round(((b.numericOld - b.numericPrice) / b.numericOld) * 100)
+            : 0);
+        return bDiscount - aDiscount;
+      }
+      return 0;
+    });
   function applyPrice() {
     const low = min ? Number(min) : 0;
     const high = max ? Number(max) : Infinity;
@@ -39,7 +64,7 @@ export function NewArrivals({ initialSort, liveCatalog }: { initialSort: string;
   }
   function changeSort(value: string) { setSort(value); router.replace(`/hang-moi-ve.html?sort=${value}`, { scroll: false }); }
 
-  return <><Header /><main className="wrap new-arrivals">
+  return <><Header liveCatalog={liveCatalog} /><main className="wrap new-arrivals">
     <div className="breadcrumbs"><Link href="/">Trang chủ</Link> › Hàng Mới Về - Bạt Ngàn Quà Tặng</div>
     <div className="listing"><aside className="filters new-arrivals-filters">
       <h3>DANH MỤC</h3>{categoryLinks.map(([name, slug]) => <Link key={slug} href={`/danh-muc/${slug}`}>{name}</Link>)}
@@ -47,6 +72,6 @@ export function NewArrivals({ initialSort, liveCatalog }: { initialSort: string;
       <h3>THƯƠNG HIỆU</h3>{brands.map(name => <label key={name}><input type="radio" name="new-brand" checked={brand === name} onChange={() => setBrand(name)} /> {name}</label>)}{(brand || range[0] !== 0 || range[1] !== Infinity) && <button type="button" onClick={() => { setBrand(""); setMin(""); setMax(""); setRange([0, Infinity]); setError(""); }}>Xóa bộ lọc</button>}
     </aside><div className="listing-main"><div className="listing-header"><h1>Hàng Mới Về Chính Hãng</h1><span>({items.length} sản phẩm)</span></div>
       <div className="listing-sort" role="group" aria-label="Sắp xếp sản phẩm">{sorts.map(([value, label]) => <button key={value} type="button" className={sort === value ? "selected" : ""} aria-pressed={sort === value} onClick={() => changeSort(value)}>{label}</button>)}</div>
-      {items.length ? <div className="new-arrivals-grid">{items.map(item => <Link className="new-arrival-card" key={item.url} href={`/san-pham/${item.url.split("/").pop()}`}><Image src={item.image} alt={item.name} width={380} height={380} unoptimized /><div><p><strong>{item.price}</strong> <del>{item.old}</del></p><b>{item.brand}</b><h2>{item.name}</h2><p>{item.description}</p></div></Link>)}</div> : <p className="empty-list">Không có sản phẩm phù hợp trong dữ liệu đã lưu.</p>}
+      {items.length ? <div className="new-arrivals-grid">{items.map(item => <Link className="new-arrival-card" key={item.url} href={`/san-pham/${item.url.split("/").pop()}`}><Image src={item.image} alt={item.name} width={380} height={380} unoptimized /><div><p><strong>{item.price}</strong> <del>{item.old}</del></p><b>{item.brand}</b><h2>{item.name}</h2><p>{item.description}</p></div></Link>)}</div> : <p className="empty-list">Hiện chưa có sản phẩm phù hợp với bộ lọc.</p>}
     </div></div></main><Footer /></>;
 }

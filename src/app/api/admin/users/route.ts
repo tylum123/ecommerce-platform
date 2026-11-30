@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     { readBoundedRequestBody, RequestBodyLimitError },
     { getPostgresDatabase },
     { sessionResponse },
-    { ErpServiceError, createPostgresAdminCustomerProfile },
+    { ErpServiceError, createPostgresAdminCustomerProfile, validateAdminCustomerInput },
   ] = await Promise.all([
     import("@/lib/server/business-access"),
     import("@/lib/server/bounded-request-body"),
@@ -80,12 +80,21 @@ export async function POST(request: NextRequest) {
       return sessionResponse(access.template, { ok: false, success: false, code: "INVALID_JSON", error: "Dữ liệu không hợp lệ." }, 400);
     }
     const body = parsed as Record<string, unknown>;
-    const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
-    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-    const address = typeof body.address === "string" ? body.address.trim() : "";
-    const tier = typeof body.tier === "string" ? body.tier : "Member";
+    const validated = validateAdminCustomerInput(
+      {
+        fullName: body.fullName,
+        email: body.email,
+        phone: body.phone,
+        address: body.address,
+        tier: body.tier,
+      },
+      { requirePhone: true },
+    );
     let userId = typeof body.userId === "string" ? body.userId.trim() : "";
+    let createdAuthUserId: string | null = null;
+    let rollbackAdminClient: {
+      auth: { admin: { deleteUser: (id: string) => Promise<unknown> } };
+    } | null = null;
 
     if (!userId) {
       const supabaseUrl = process.env.SUPABASE_URL?.trim() || "";
@@ -108,9 +117,9 @@ export async function POST(request: NextRequest) {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       });
       const created = await adminClient.auth.admin.createUser({
-        email,
+        email: validated.email,
         email_confirm: true,
-        user_metadata: { full_name: fullName },
+        user_metadata: { full_name: validated.fullName },
       });
       if (created.error || !created.data.user?.id) {
         return sessionResponse(
@@ -125,16 +134,26 @@ export async function POST(request: NextRequest) {
         );
       }
       userId = created.data.user.id;
+      createdAuthUserId = userId;
+      rollbackAdminClient = adminClient;
     }
 
-    const user = await createPostgresAdminCustomerProfile(getPostgresDatabase(), {
-      userId,
-      email,
-      fullName,
-      phone,
-      address,
-      tier: tier as "Member" | "Silver" | "Gold" | "Diamond",
-    });
+    let user;
+    try {
+      user = await createPostgresAdminCustomerProfile(getPostgresDatabase(), {
+        userId,
+        email: validated.email,
+        fullName: validated.fullName,
+        phone: validated.phone,
+        address: validated.address,
+        tier: validated.tier,
+      });
+    } catch (profileError) {
+      if (createdAuthUserId && rollbackAdminClient) {
+        await rollbackAdminClient.auth.admin.deleteUser(createdAuthUserId).catch(() => {});
+      }
+      throw profileError;
+    }
 
     return sessionResponse(
       access.template,

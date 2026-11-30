@@ -28,16 +28,18 @@ import {
   ShoppingBag,
   Warehouse,
 } from "lucide-react";
-import type {
-  UserRecord,
-  UserTier,
-  StaffRecord,
-  InventoryRecord,
-  InventoryAuditLog,
-  ErpBranchSummary,
-  ErpOrderRecord,
-  ErpOrderStatus,
-  ErpDashboardKpis,
+import {
+  ORDER_STATUS_LABELS,
+  type UserRecord,
+  type UserTier,
+  type StaffRecord,
+  type InventoryRecord,
+  type InventoryAuditLog,
+  type ErpBranchSummary,
+  type ErpOrderRecord,
+  type ErpOrderStatus,
+  type ErpDashboardKpis,
+  type WarehouseStatus,
 } from "@/lib/erp-types";
 import { clearAuthSession, type AuthSessionUser } from "@/lib/auth";
 import { logoutProviderSession } from "@/lib/session-capabilities";
@@ -135,39 +137,32 @@ const modalInputClass =
 interface McpToolDef {
   name: string;
   description: string;
-  defaultArgs: Record<string, string | number | boolean>;
 }
 
 const DEFAULT_MCP_TOOLS: McpToolDef[] = [
   {
     name: "nari_search_products",
     description: "Tìm kiếm sản phẩm trong danh mục Nari Home theo từ khóa và bộ lọc",
-    defaultArgs: { query: "cerave", limit: 5 },
   },
   {
     name: "nari_check_inventory",
-    description: "Tra cứu tồn kho đa chi nhánh (CN1, CN2, CN15, CN28) theo SKU",
-    defaultArgs: { sku: "422208973", branchId: "CN1" },
+    description: "Tra cứu tồn kho đa chi nhánh theo SKU và chi nhánh hoạt động",
   },
   {
     name: "nari_list_orders",
     description: "Truy vấn danh sách đơn hàng ERP và kiểm tra tiến độ giao NariNow 2H",
-    defaultArgs: { status: "shipping", limit: 5 },
   },
   {
     name: "nari_manage_users",
     description: "Tra cứu thông tin khách hàng, hạng thẻ và lịch sử tích điểm",
-    defaultArgs: { action: "list", tier: "Gold" },
   },
   {
     name: "nari_seo_audit",
     description: "Audit cấu trúc SEO, thẻ OpenGraph và JSON-LD schema của website",
-    defaultArgs: { route: "/" },
   },
   {
     name: "nari_codegraph_map",
     description: "Tra cứu cấu trúc kiến trúc module CodeGraph của hệ thống Nari Home",
-    defaultArgs: { module: "postgres-erp-service" },
   },
 ];
 
@@ -188,86 +183,67 @@ const DEFAULT_SEO_ROUTES: SeoRouteAudit[] = [
   { route: "/san-pham/sua-rua-mat-cerave-sach-sau-cho-da-thuong-den-da-dau-473ml-102959.html", name: "Chi tiết Sữa Rửa Mặt CeraVe", score: 100, schemaType: "Product, BreadcrumbList", ogImage: true, status: "Pass" },
 ];
 
-async function executeMcpToolCall(
-  selectedMcpTool: string,
-  mcpToolArgs: string,
-): Promise<{ elapsed: number; responseJson: string; succeeded: boolean; statusCode: number | null }> {
-  const startTime = performance.now();
-  try {
-    let parsedArgs: Record<string, unknown> = {};
-    try {
-      parsedArgs = JSON.parse(mcpToolArgs);
-    } catch {
-      throw new Error("Tham số JSON không hợp lệ. Vui lòng kiểm tra lại cú pháp.");
-    }
-
-    const payload = {
-      jsonrpc: "2.0",
-      id: Date.now(),
-      method: "tools/call",
-      params: {
-        name: selectedMcpTool,
-        arguments: parsedArgs,
-      },
-    };
-
-    const res = await fetch("/api/mcp", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const elapsed = Math.round(performance.now() - startTime);
-    const rawText = await res.text();
-    let formattedBody = rawText;
-    try {
-      formattedBody = JSON.stringify(JSON.parse(rawText), null, 2);
-    } catch {
-      formattedBody = JSON.stringify(
-        {
-          jsonrpc: "2.0",
-          error: {
-            code: res.status,
-            message: rawText || `Máy chủ MCP trả về lỗi HTTP ${res.status}`,
-          },
-          id: payload.id,
-        },
-        null,
-        2,
-      );
-    }
-
-    return {
-      elapsed,
-      responseJson: formattedBody,
-      succeeded: res.ok,
-      statusCode: res.status,
-    };
-  } catch (err) {
-    const elapsed = Math.round(performance.now() - startTime);
-    const errMsg = err instanceof Error ? err.message : String(err);
-    return {
-      elapsed,
-      succeeded: false,
-      statusCode: null,
-      responseJson: JSON.stringify(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32603, message: errMsg },
-          id: null,
-        },
-        null,
-        2,
-      ),
-    };
-  }
+function getOrderStatusLabel(status: string | null | undefined): string {
+  if (!status) return "Khởi tạo";
+  return ORDER_STATUS_LABELS[status as ErpOrderStatus] ?? status;
 }
 
-export function AdminErpView({ initialSession = null }: { initialSession?: AuthSessionUser | null }) {
+export function AdminErpView({
+  initialSession = null,
+  permissions = [],
+}: {
+  initialSession?: AuthSessionUser | null;
+  permissions?: string[];
+}) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<ErpTab>(parseInitialTab);
 
   const [authSession, setAuthSession] = useState<AuthSessionUser | null>(initialSession ?? null);
+
+  const effectivePermissions = useMemo(() => {
+    if (permissions.length > 0) return permissions;
+    if (authSession?.role === "admin") return ["*"];
+    return [];
+  }, [permissions, authSession?.role]);
+
+  const hasPerm = useCallback(
+    (perm: string) => effectivePermissions.includes("*") || effectivePermissions.includes(perm),
+    [effectivePermissions],
+  );
+
+  const isAdmin = authSession?.role === "admin" || effectivePermissions.includes("*");
+  const canReadUsers = hasPerm("users:read");
+  const canManageUsers = hasPerm("users:manage");
+  const canReadStaff = hasPerm("staff:read");
+  const canReadOrders = hasPerm("orders:read");
+  const canWriteOrders = hasPerm("orders:write");
+  const canPackOrders = hasPerm("orders:pack");
+  const canReadInventory = hasPerm("inventory:read");
+  const canWriteInventory = hasPerm("inventory:write");
+
+  const isTabAllowed = useCallback(
+    (tab: ErpTab) => {
+      switch (tab) {
+        case "dashboard":
+          return true;
+        case "orders":
+          return canReadOrders;
+        case "inventory":
+          return canReadInventory;
+        case "users":
+          return canReadUsers;
+        case "staff":
+          return canReadStaff;
+        case "mcp_seo":
+          return isAdmin;
+        default:
+          return false;
+      }
+    },
+    [canReadInventory, canReadOrders, canReadStaff, canReadUsers, isAdmin],
+  );
+
+  const effectiveTab: ErpTab = isTabAllowed(activeTab) ? activeTab : "dashboard";
 
   // State
   const [kpis, setKpis] = useState<ErpDashboardKpis | null>(null);
@@ -285,8 +261,10 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
   const [userTierFilter, setUserTierFilter] = useState<string>("all");
   const [staffRoleFilter, setStaffRoleFilter] = useState<string>("all");
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("all");
+  const [orderBranchFilter, setOrderBranchFilter] = useState<string>("all");
   const [inventorySearch, setInventorySearch] = useState("");
   const [inventoryStatusFilter, setInventoryStatusFilter] = useState<string>("all");
+  const [inventoryBranchFilter, setInventoryBranchFilter] = useState<string>("all");
 
   // Modals
   const [isNewUserModalOpen, setIsNewUserModalOpen] = useState(false);
@@ -296,27 +274,20 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
   const [stockAdjustBranch, setStockAdjustBranch] = useState<string>("");
   const [selectedOrder, setSelectedOrder] = useState<ErpOrderRecord | null>(null);
 
-  // MCP Playground State
-  const [mcpTools] = useState<McpToolDef[]>(DEFAULT_MCP_TOOLS);
-  const [selectedMcpTool, setSelectedMcpTool] = useState<string>(DEFAULT_MCP_TOOLS[0].name);
-  const [mcpToolArgs, setMcpToolArgs] = useState<string>(
-    JSON.stringify(DEFAULT_MCP_TOOLS[0].defaultArgs, null, 2),
+  const selectTab = useCallback(
+    (nextTab: ErpTab) => {
+      if (!isTabAllowed(nextTab)) return;
+      setActiveTab(nextTab);
+      if (typeof window !== "undefined") {
+        const nextUrl =
+          nextTab === "dashboard"
+            ? "/quan-tri"
+            : `/quan-tri?tab=${nextTab === "mcp_seo" ? "mcp" : nextTab}`;
+        window.history.replaceState(null, "", nextUrl);
+      }
+    },
+    [isTabAllowed],
   );
-  const [mcpExecuting, setMcpExecuting] = useState(false);
-  const [mcpResponse, setMcpResponse] = useState<string | null>(null);
-  const [mcpLatency, setMcpLatency] = useState<number | null>(null);
-  const [mcpStatus, setMcpStatus] = useState<{ succeeded: boolean; statusCode: number | null } | null>(null);
-
-  const selectTab = useCallback((nextTab: ErpTab) => {
-    setActiveTab(nextTab);
-    if (typeof window !== "undefined") {
-      const nextUrl =
-        nextTab === "dashboard"
-          ? "/quan-tri"
-          : `/quan-tri?tab=${nextTab === "mcp_seo" ? "mcp" : nextTab}`;
-      window.history.replaceState(null, "", nextUrl);
-    }
-  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -345,10 +316,10 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
     setIsLoading(true);
     try {
       const [usersRes, staffRes, ordersRes, invRes] = await Promise.all([
-        fetch("/api/admin/users").then((r) => r.json()),
-        fetch("/api/admin/staff").then((r) => r.json()),
-        fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()),
-        fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()),
+        canReadUsers ? fetch("/api/admin/users").then((r) => r.json()) : Promise.resolve(null),
+        canReadStaff ? fetch("/api/admin/staff").then((r) => r.json()) : Promise.resolve(null),
+        canReadOrders ? fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()) : Promise.resolve(null),
+        canReadInventory ? fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()) : Promise.resolve(null),
       ]);
 
       if (usersRes?.success) setUsers(usersRes.users);
@@ -372,7 +343,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
     } finally {
       setIsLoading(false);
     }
-  }, [authSession]);
+  }, [authSession, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -385,10 +356,10 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       }
       try {
         const [usersRes, staffRes, ordersRes, invRes] = await Promise.all([
-          fetch("/api/admin/users").then((r) => r.json()),
-          fetch("/api/admin/staff").then((r) => r.json()),
-          fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()),
-          fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()),
+          canReadUsers ? fetch("/api/admin/users").then((r) => r.json()) : Promise.resolve(null),
+          canReadStaff ? fetch("/api/admin/staff").then((r) => r.json()) : Promise.resolve(null),
+          canReadOrders ? fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()) : Promise.resolve(null),
+          canReadInventory ? fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()) : Promise.resolve(null),
         ]);
         if (cancelled) return;
         if (usersRes?.success) setUsers(usersRes.users);
@@ -416,40 +387,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
     return () => {
       cancelled = true;
     };
-  }, [authSession]);
-
-  // MCP tool handlers
-  const handleSelectMcpTool = (toolName: string) => {
-    setSelectedMcpTool(toolName);
-    const tool = mcpTools.find((t) => t.name === toolName);
-    if (tool) {
-      setMcpToolArgs(JSON.stringify(tool.defaultArgs, null, 2));
-    }
-    setMcpResponse(null);
-    setMcpLatency(null);
-    setMcpStatus(null);
-  };
-
-  const handleExecuteMcpTool = async () => {
-    setMcpExecuting(true);
-    const { elapsed, responseJson, succeeded, statusCode } = await executeMcpToolCall(
-      selectedMcpTool,
-      mcpToolArgs,
-    );
-    setMcpLatency(elapsed);
-    setMcpResponse(responseJson);
-    setMcpStatus({ succeeded, statusCode });
-    if (succeeded) {
-      showToast(`Đã thực thi tool [${selectedMcpTool}] thành công`);
-    } else {
-      showToast(
-        statusCode
-          ? `Lỗi thực thi [${selectedMcpTool}] (HTTP ${statusCode})`
-          : `Không thể thực thi [${selectedMcpTool}]`,
-      );
-    }
-    setMcpExecuting(false);
-  };
+  }, [authSession, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
 
   // User Actions
   const handleUpdateUserPoints = async (userId: string, delta: number) => {
@@ -612,16 +550,57 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
     return list;
   }, [staffList, staffRoleFilter]);
 
+  const orderBranchOptions = useMemo(() => {
+    if (branches.length > 0) {
+      return branches.map((b) => ({
+        id: b.id,
+        label: b.code ? `${b.code} - ${b.name}` : b.name,
+      }));
+    }
+    const map = new Map<string, string>();
+    for (const o of orders) {
+      if (o.branchId && !map.has(o.branchId)) {
+        map.set(o.branchId, o.branchName || o.branchId);
+      }
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [branches, orders]);
+
   const filteredOrders = useMemo(() => {
     let list = orders;
     if (orderStatusFilter !== "all") {
       list = list.filter((o) => o.status === orderStatusFilter);
     }
+    if (orderBranchFilter !== "all") {
+      list = list.filter((o) => o.branchId === orderBranchFilter);
+    }
     return list;
-  }, [orders, orderStatusFilter]);
+  }, [orders, orderStatusFilter, orderBranchFilter]);
 
   const filteredInventory = useMemo(() => {
     let list = inventory;
+    if (inventoryBranchFilter !== "all") {
+      list = list.map((item) => {
+        const matchedBranch = item.branchStock.find((b) => b.branchId === inventoryBranchFilter);
+        const totalStock = matchedBranch?.quantity ?? 0;
+        const reservedStock = matchedBranch?.reservedQuantity ?? 0;
+        const availableStock = matchedBranch?.availableQuantity ?? Math.max(0, totalStock - reservedStock);
+        const warehouseStatus: WarehouseStatus =
+          availableStock <= 0
+            ? "out_of_stock"
+            : availableStock <= item.reorderPoint
+              ? "low_stock"
+              : "in_stock";
+        return {
+          ...item,
+          totalStock,
+          reservedStock,
+          availableStock,
+          warehouseStatus,
+          branchStock: matchedBranch ? [matchedBranch] : [],
+        };
+      });
+    }
     if (inventorySearch.trim()) {
       const q = inventorySearch.toLowerCase().trim();
       list = list.filter(
@@ -635,7 +614,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       list = list.filter((i) => i.warehouseStatus === inventoryStatusFilter);
     }
     return list;
-  }, [inventory, inventorySearch, inventoryStatusFilter]);
+  }, [inventory, inventoryBranchFilter, inventorySearch, inventoryStatusFilter]);
 
   const pendingOrdersCount = useMemo(
     () => orders.filter((o) => o.status === "pending").length,
@@ -645,85 +624,108 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
     () => inventory.filter((i) => i.warehouseStatus === "low_stock").length,
     [inventory],
   );
-
-  const navGroups: BackofficeNavGroup[] = useMemo(
-    () => [
-      {
-        title: "Vận hành",
-        items: [
-          {
-            id: "dashboard",
-            label: "Tổng quan ERP",
-            icon: "dashboard",
-            active: activeTab === "dashboard",
-            onSelect: () => selectTab("dashboard"),
-          },
-          {
-            id: "orders",
-            label: "Đơn hàng Fulfillment",
-            icon: "orders",
-            active: activeTab === "orders",
-            badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
-            onSelect: () => selectTab("orders"),
-          },
-          {
-            id: "inventory",
-            label: "Tồn kho chi nhánh",
-            icon: "inventory",
-            active: activeTab === "inventory",
-            badge: lowStockCount > 0 ? lowStockCount : undefined,
-            onSelect: () => selectTab("inventory"),
-          },
-          {
-            id: "products",
-            label: "Quản lý sản phẩm & Banner",
-            icon: "products",
-            href: "/quan-tri/san-pham",
-          },
-        ],
-      },
-      {
-        title: "Khách hàng & Tổ chức",
-        items: [
-          {
-            id: "users",
-            label: "Khách hàng CRM",
-            icon: "users",
-            active: activeTab === "users",
-            badge: users.length > 0 ? users.length : undefined,
-            onSelect: () => selectTab("users"),
-          },
-          {
-            id: "staff",
-            label: "Nhân sự & Chi nhánh",
-            icon: "staff",
-            active: activeTab === "staff",
-            badge: staffList.length > 0 ? staffList.length : undefined,
-            onSelect: () => selectTab("staff"),
-          },
-        ],
-      },
-      {
-        title: "Hệ thống",
-        items: [
-          {
-            id: "mcp",
-            label: "SEO & MCP",
-            icon: "mcp",
-            active: activeTab === "mcp_seo",
-            onSelect: () => selectTab("mcp_seo"),
-          },
-          {
-            id: "staff-portal",
-            label: "Cổng nhân viên",
-            icon: "store",
-            href: "/nhan-vien",
-          },
-        ],
-      },
-    ],
-    [activeTab, lowStockCount, pendingOrdersCount, selectTab, staffList.length, users.length],
+  const defaultReorderPoint = useMemo(
+    () => inventory[0]?.reorderPoint ?? kpis?.lowStockItems?.[0]?.reorderPoint ?? 10,
+    [inventory, kpis],
   );
+
+  const navGroups: BackofficeNavGroup[] = useMemo(() => {
+    const opsItems: BackofficeNavGroup["items"] = [
+      {
+        id: "dashboard",
+        label: "Tổng quan ERP",
+        icon: "dashboard",
+        active: effectiveTab === "dashboard",
+        onSelect: () => selectTab("dashboard"),
+      },
+    ];
+    if (canReadOrders) {
+      opsItems.push({
+        id: "orders",
+        label: "Đơn hàng Fulfillment",
+        icon: "orders",
+        active: effectiveTab === "orders",
+        badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
+        onSelect: () => selectTab("orders"),
+      });
+    }
+    if (canReadInventory) {
+      opsItems.push({
+        id: "inventory",
+        label: "Tồn kho chi nhánh",
+        icon: "inventory",
+        active: effectiveTab === "inventory",
+        badge: lowStockCount > 0 ? lowStockCount : undefined,
+        onSelect: () => selectTab("inventory"),
+      });
+    }
+    if (isAdmin) {
+      opsItems.push({
+        id: "products",
+        label: "Quản lý sản phẩm & Banner",
+        icon: "products",
+        href: "/quan-tri/san-pham",
+      });
+    }
+
+    const orgItems: BackofficeNavGroup["items"] = [];
+    if (canReadUsers) {
+      orgItems.push({
+        id: "users",
+        label: "Khách hàng CRM",
+        icon: "users",
+        active: effectiveTab === "users",
+        badge: users.length > 0 ? users.length : undefined,
+        onSelect: () => selectTab("users"),
+      });
+    }
+    if (canReadStaff) {
+      orgItems.push({
+        id: "staff",
+        label: "Nhân sự & Chi nhánh",
+        icon: "staff",
+        active: effectiveTab === "staff",
+        badge: staffList.length > 0 ? staffList.length : undefined,
+        onSelect: () => selectTab("staff"),
+      });
+    }
+
+    const sysItems: BackofficeNavGroup["items"] = [];
+    if (isAdmin) {
+      sysItems.push({
+        id: "mcp",
+        label: "SEO & AI Hub",
+        icon: "mcp",
+        active: effectiveTab === "mcp_seo",
+        onSelect: () => selectTab("mcp_seo"),
+      });
+    }
+    sysItems.push({
+      id: "staff-portal",
+      label: "Cổng nhân viên",
+      icon: "store",
+      href: "/nhan-vien",
+    });
+
+    const groups: BackofficeNavGroup[] = [{ title: "Vận hành", items: opsItems }];
+    if (orgItems.length > 0) {
+      groups.push({ title: "Khách hàng & Tổ chức", items: orgItems });
+    }
+    groups.push({ title: "Hệ thống", items: sysItems });
+    return groups;
+  }, [
+    canReadInventory,
+    canReadOrders,
+    canReadStaff,
+    canReadUsers,
+    effectiveTab,
+    isAdmin,
+    lowStockCount,
+    pendingOrdersCount,
+    selectTab,
+    staffList.length,
+    users.length,
+  ]);
 
   if (!authSession) {
     return (
@@ -820,169 +822,183 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* TAB 1: TỔNG QUAN ERP (DASHBOARD KPIS)                               */}
       {/* =================================================================== */}
-      {activeTab === "dashboard" && (
+      {effectiveTab === "dashboard" && (
         <div className="space-y-6">
           <PortalPageHeader
             title="Tổng quan vận hành ERP"
-            badge={<StatusBadge tone="accent">Admin Portal</StatusBadge>}
+            badge={<StatusBadge tone="accent">{roleDisplay}</StatusBadge>}
             actions={
-              <button
-                type="button"
-                onClick={() => setIsNewUserModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Thêm khách hàng</span>
-              </button>
+              canManageUsers ? (
+                <button
+                  type="button"
+                  onClick={() => setIsNewUserModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Thêm khách hàng</span>
+                </button>
+              ) : undefined
             }
           />
 
           {/* KPI Cards Grid */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <KpiStatCard
-              label="Tổng doanh thu"
-              value={formatVND(kpis?.totalRevenue || 0)}
-              hint={`Hôm nay: ${formatVND(kpis?.todayRevenue || 0)}`}
-              icon={<DollarSign className="h-4 w-4" />}
-              tone="accent"
-            />
-            <KpiStatCard
-              label="Đơn hàng vận hành"
-              value={kpis?.totalOrders || 0}
-              hint={`${kpis?.pendingOrdersCount || 0} chờ xử lý · ${kpis?.packingShippingCount || 0} đang giao`}
-              icon={<Package className="h-4 w-4" />}
-            />
-            <KpiStatCard
-              label="Khách hàng hội viên"
-              value={kpis?.totalCustomers || 0}
-              hint={`${kpis?.activeCustomers || 0} tài khoản đang hoạt động`}
-              icon={<Users className="h-4 w-4" />}
-            />
-            <KpiStatCard
-              label="Cảnh báo tồn kho"
-              value={`${kpis?.lowStockCount || 0} SKU`}
-              hint="Dưới định mức tái đặt hàng (< 20 sp)"
-              icon={<AlertTriangle className="h-4 w-4" />}
-              tone={(kpis?.lowStockCount || 0) > 0 ? "warning" : "default"}
-            />
+            {canReadOrders && (
+              <>
+                <KpiStatCard
+                  label="Tổng doanh thu"
+                  value={formatVND(kpis?.totalRevenue || 0)}
+                  hint={`Hôm nay: ${formatVND(kpis?.todayRevenue || 0)}`}
+                  icon={<DollarSign className="h-4 w-4" />}
+                  tone="accent"
+                />
+                <KpiStatCard
+                  label="Đơn hàng vận hành"
+                  value={kpis?.totalOrders || 0}
+                  hint={`${kpis?.pendingOrdersCount || 0} chờ xử lý · ${kpis?.packingShippingCount || 0} đang giao`}
+                  icon={<Package className="h-4 w-4" />}
+                />
+              </>
+            )}
+            {canReadUsers && (
+              <KpiStatCard
+                label="Khách hàng hội viên"
+                value={kpis?.totalCustomers || 0}
+                hint={`${kpis?.activeCustomers || 0} tài khoản đang hoạt động`}
+                icon={<Users className="h-4 w-4" />}
+              />
+            )}
+            {canReadInventory && (
+              <KpiStatCard
+                label="Cảnh báo tồn kho"
+                value={`${kpis?.lowStockCount || 0} SKU`}
+                hint={`Chạm ngưỡng tái đặt hàng (≤ ${defaultReorderPoint} sp)`}
+                icon={<AlertTriangle className="h-4 w-4" />}
+                tone={(kpis?.lowStockCount || 0) > 0 ? "warning" : "default"}
+              />
+            )}
           </div>
 
           {/* Two Column Layout: Low Stock Warning + Recent Audit Logs */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <SectionCard
-              title="Sản phẩm cần nhập kho gấp"
-              description="Các SKU có số lượng dưới ngưỡng an toàn trên toàn hệ thống."
-              actions={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInventoryStatusFilter("low_stock");
-                    selectTab("inventory");
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#b86b4b] hover:underline"
-                >
-                  <span>Xem tất cả</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              }
-            >
-              {kpis?.lowStockItems && kpis.lowStockItems.length > 0 ? (
-                <div className="divide-y divide-[#efe2d4]">
-                  {kpis.lowStockItems.map((item) => (
-                    <div
-                      key={item.sku}
-                      className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-[#faf5f0] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6e5a4f]">
-                            {item.sku}
-                          </span>
-                          <span className="truncate text-xs font-semibold text-[#1e1b18]">
-                            {item.productName}
-                          </span>
+          {canReadInventory && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <SectionCard
+                title="Sản phẩm cần nhập kho gấp"
+                description="Các SKU có lượng khả dụng nhỏ hơn hoặc bằng ngưỡng tái đặt hàng (reorder point)."
+                actions={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInventoryStatusFilter("low_stock");
+                      selectTab("inventory");
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#b86b4b] hover:underline"
+                  >
+                    <span>Xem tất cả</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                }
+              >
+                {kpis?.lowStockItems && kpis.lowStockItems.length > 0 ? (
+                  <div className="divide-y divide-[#efe2d4]">
+                    {kpis.lowStockItems.map((item) => (
+                      <div
+                        key={item.sku}
+                        className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-[#faf5f0] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6e5a4f]">
+                              {item.sku}
+                            </span>
+                            <span className="truncate text-xs font-semibold text-[#1e1b18]">
+                              {item.productName}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[#7c685c]">
+                            {item.brand} · {formatVND(item.price)} · Ngưỡng báo: ≤ {item.reorderPoint} sp
+                          </p>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#7c685c]">
-                          {item.brand} · {formatVND(item.price)}
-                        </p>
+                        <div className="flex shrink-0 items-center gap-2.5">
+                          <StatusBadge tone="danger">Khả dụng {item.availableStock} sp</StatusBadge>
+                          {canWriteInventory && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedInventoryItem(item);
+                                setStockAdjustDelta(20);
+                                setStockAdjustReason("Nhập hàng khẩn cấp do tồn kho dưới mức an toàn");
+                                selectTab("inventory");
+                              }}
+                              className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#3d2e24] hover:text-[#faf5f0]"
+                            >
+                              + Nhập
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2.5">
-                        <StatusBadge tone="danger">Còn {item.totalStock} sp</StatusBadge>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedInventoryItem(item);
-                            setStockAdjustDelta(20);
-                            setStockAdjustReason("Nhập hàng khẩn cấp do tồn kho dưới mức an toàn");
-                            selectTab("inventory");
-                          }}
-                          className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#3d2e24] hover:text-[#faf5f0]"
-                        >
-                          + Nhập
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <EmptyStateCard
-                  icon={<Warehouse className="h-5 w-5" />}
-                  title="Tồn kho đang ở mức an toàn"
-                  description="Không có sản phẩm nào chạm ngưỡng cảnh báo tái đặt hàng."
-                  className="py-8"
-                />
-              )}
-            </SectionCard>
+                    ))}
+                  </div>
+                ) : (
+                  <EmptyStateCard
+                    icon={<Warehouse className="h-5 w-5" />}
+                    title="Tồn kho đang ở mức an toàn"
+                    description="Không có sản phẩm nào chạm ngưỡng cảnh báo tái đặt hàng."
+                    className="py-8"
+                  />
+                )}
+              </SectionCard>
 
-            <SectionCard
-              title="Nhật ký biến động kho vận"
-              description="5 giao dịch nhập xuất kho gần nhất được ghi nhận vào Audit Trail."
-              actions={
-                <button
-                  type="button"
-                  onClick={() => selectTab("inventory")}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#b86b4b] hover:underline"
-                >
-                  <span>Lịch sử chi tiết</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              }
-            >
-              {auditLogs.length === 0 ? (
-                <EmptyStateCard
-                  icon={<History className="h-5 w-5" />}
-                  title="Chưa có biến động kho gần đây"
-                  className="py-8"
-                />
-              ) : (
-                <div className="divide-y divide-[#efe2d4]">
-                  {auditLogs.slice(0, 5).map((log) => (
-                    <div key={log.id} className="py-2.5 text-xs first:pt-0 last:pb-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <StatusBadge tone={log.delta > 0 ? "success" : "warning"}>
-                            {log.delta > 0 ? `+${log.delta}` : log.delta}
-                          </StatusBadge>
-                          <span className="truncate font-semibold text-[#1e1b18]">
-                            {log.productName}
+              <SectionCard
+                title="Nhật ký biến động kho vận"
+                description="5 giao dịch nhập xuất kho gần nhất được ghi nhận vào Audit Trail."
+                actions={
+                  <button
+                    type="button"
+                    onClick={() => selectTab("inventory")}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#b86b4b] hover:underline"
+                  >
+                    <span>Lịch sử chi tiết</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                }
+              >
+                {auditLogs.length === 0 ? (
+                  <EmptyStateCard
+                    icon={<History className="h-5 w-5" />}
+                    title="Chưa có biến động kho gần đây"
+                    className="py-8"
+                  />
+                ) : (
+                  <div className="divide-y divide-[#efe2d4]">
+                    {auditLogs.slice(0, 5).map((log) => (
+                      <div key={log.id} className="py-2.5 text-xs first:pt-0 last:pb-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <StatusBadge tone={log.delta > 0 ? "success" : "warning"}>
+                              {log.delta > 0 ? `+${log.delta}` : log.delta}
+                            </StatusBadge>
+                            <span className="truncate font-semibold text-[#1e1b18]">
+                              {log.productName}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-[#8c7568]">
+                            {formatDateTime(log.timestamp)}
                           </span>
                         </div>
-                        <span className="shrink-0 text-[11px] text-[#8c7568]">
-                          {formatDateTime(log.timestamp)}
-                        </span>
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[#6e5a4f]">
+                          <span className="truncate">{log.reason}</span>
+                          <span className="shrink-0 rounded bg-[#faf5f0] px-1.5 py-0.5 font-mono text-[10px] text-[#5c493e]">
+                            {log.staffCode}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-[#6e5a4f]">
-                        <span className="truncate">{log.reason}</span>
-                        <span className="shrink-0 rounded bg-[#faf5f0] px-1.5 py-0.5 font-mono text-[10px] text-[#5c493e]">
-                          {log.staffCode}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SectionCard>
-          </div>
+                    ))}
+                  </div>
+                )}
+              </SectionCard>
+            </div>
+          )}
 
           {/* Quick Actions Panel */}
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#3d2e24]/15 bg-gradient-to-r from-[#3d2e24] via-[#2f231b] to-[#1e1b18] p-6 text-[#faf5f0] shadow-sm">
@@ -991,34 +1007,60 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                 Lối tắt điều hành doanh nghiệp
               </h2>
               <p className="mt-1 max-w-xl text-xs text-[#e6d5c5]/85">
-                Khởi tạo hồ sơ khách hàng mới, kiểm tra phân quyền nhân sự, xử lý đơn NariNow 2H hoặc kiểm thử các công cụ MCP dành cho trợ lý AI.
+                Truy cập nhanh các phân hệ được cấp quyền theo vai trò {roleDisplay} tại {authSession.branchName || "toàn hệ thống Nari Home"}.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsNewUserModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#faf5f0] px-3.5 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-white"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Khách hàng mới</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => selectTab("staff")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-white/15"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Nhân sự & RBAC</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => selectTab("mcp_seo")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b4b] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#9f593c]"
-              >
-                <Bot className="h-3.5 w-3.5" />
-                <span>AI MCP Playground</span>
-              </button>
+              {canManageUsers && (
+                <button
+                  type="button"
+                  onClick={() => setIsNewUserModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#faf5f0] px-3.5 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Khách hàng mới</span>
+                </button>
+              )}
+              {canReadOrders && (
+                <button
+                  type="button"
+                  onClick={() => selectTab("orders")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-white/15"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  <span>Đơn hàng Fulfillment</span>
+                </button>
+              )}
+              {canReadInventory && (
+                <button
+                  type="button"
+                  onClick={() => selectTab("inventory")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-white/15"
+                >
+                  <Warehouse className="h-3.5 w-3.5" />
+                  <span>Tồn kho chi nhánh</span>
+                </button>
+              )}
+              {canReadStaff && (
+                <button
+                  type="button"
+                  onClick={() => selectTab("staff")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-white/15"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Nhân sự & RBAC</span>
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => selectTab("mcp_seo")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b4b] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#9f593c]"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  <span>SEO & AI Hub</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1027,20 +1069,22 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* TAB 2: QUẢN LÝ KHÁCH HÀNG (USERS)                                   */}
       {/* =================================================================== */}
-      {activeTab === "users" && (
+      {effectiveTab === "users" && canReadUsers && (
         <div className="space-y-6">
           <PortalPageHeader
             title="Khách hàng & Hội viên CRM"
             badge={<StatusBadge tone="accent">{users.length} khách hàng</StatusBadge>}
             actions={
-              <button
-                type="button"
-                onClick={() => setIsNewUserModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Thêm khách hàng</span>
-              </button>
+              canManageUsers ? (
+                <button
+                  type="button"
+                  onClick={() => setIsNewUserModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Thêm khách hàng</span>
+                </button>
+              ) : undefined
             }
           />
 
@@ -1127,27 +1171,31 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                           </StatusBadge>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateUserPoints(u.id, 100)}
-                              title="Tặng 100 điểm thưởng"
-                              className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
-                            >
-                              +100 pts
-                            </button>
-                            <select
-                              value={u.tier}
-                              aria-label={`Đổi hạng thẻ cho ${u.fullName}`}
-                              onChange={(e) => handleChangeUserTier(u.id, e.target.value as UserTier)}
-                              className="rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-medium text-[#3d2e24]"
-                            >
-                              <option value="Member">Member</option>
-                              <option value="Silver">Silver</option>
-                              <option value="Gold">Gold</option>
-                              <option value="Diamond">Diamond</option>
-                            </select>
-                          </div>
+                          {canManageUsers ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateUserPoints(u.id, 100)}
+                                title="Tặng 100 điểm thưởng"
+                                className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
+                              >
+                                +100 pts
+                              </button>
+                              <select
+                                value={u.tier}
+                                aria-label={`Đổi hạng thẻ cho ${u.fullName}`}
+                                onChange={(e) => handleChangeUserTier(u.id, e.target.value as UserTier)}
+                                className="rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-medium text-[#3d2e24]"
+                              >
+                                <option value="Member">Member</option>
+                                <option value="Silver">Silver</option>
+                                <option value="Gold">Gold</option>
+                                <option value="Diamond">Diamond</option>
+                              </select>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] font-medium text-[#8c7568]">Chỉ xem</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1162,7 +1210,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* TAB 3: QUẢN LÝ NHÂN VIÊN (STAFF & RBAC)                             */}
       {/* =================================================================== */}
-      {activeTab === "staff" && (
+      {effectiveTab === "staff" && canReadStaff && (
         <div className="space-y-6">
           <PortalPageHeader
             title="Nhân sự & Chi nhánh (RBAC)"
@@ -1279,7 +1327,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* TAB 4: QUẢN LÝ ĐƠN HÀNG (ORDERS)                                    */}
       {/* =================================================================== */}
-      {activeTab === "orders" && (
+      {effectiveTab === "orders" && canReadOrders && (
         <div className="space-y-6">
           <PortalPageHeader
             title="Đơn hàng & Điều phối NariNow 2H"
@@ -1290,31 +1338,52 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
             title="Bảng điều phối đơn hàng"
             description="Quy trình xử lý từ Tiếp nhận → Xác nhận → Đóng gói → Giao hàng 2H → Hoàn tất."
           >
-            <div className="mb-4 flex flex-wrap items-center gap-1.5">
-              {[
-                { key: "all", label: "Tất cả đơn" },
-                { key: "pending", label: "Chờ xác nhận" },
-                { key: "confirmed", label: "Đã xác nhận" },
-                { key: "packing", label: "Đang đóng gói" },
-                { key: "shipping", label: "Đang giao 2H" },
-                { key: "delivered", label: "Đã giao" },
-                { key: "cancelled", label: "Đã hủy" },
-                { key: "returned", label: "Hoàn trả" },
-              ].map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setOrderStatusFilter(item.key)}
-                  className={cn(
-                    "rounded-xl px-3 py-1.5 text-xs font-semibold transition",
-                    orderStatusFilter === item.key
-                      ? "bg-[#3d2e24] text-[#faf5f0] shadow-sm"
-                      : "border border-[#e6d5c5] bg-[#faf5f0] text-[#5c493e] hover:bg-[#f6ece3]",
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { key: "all", label: "Tất cả đơn" },
+                  { key: "pending", label: "Chờ xác nhận" },
+                  { key: "confirmed", label: "Đã xác nhận" },
+                  { key: "packing", label: "Đang đóng gói" },
+                  { key: "shipping", label: "Đang giao 2H" },
+                  { key: "delivered", label: "Đã giao" },
+                  { key: "cancelled", label: "Đã hủy" },
+                  { key: "returned", label: "Hoàn trả" },
+                ].map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(item.key)}
+                    className={cn(
+                      "rounded-xl px-3 py-1.5 text-xs font-semibold transition",
+                      orderStatusFilter === item.key
+                        ? "bg-[#3d2e24] text-[#faf5f0] shadow-sm"
+                        : "border border-[#e6d5c5] bg-[#faf5f0] text-[#5c493e] hover:bg-[#f6ece3]",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {orderBranchOptions.length > 0 && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-[#6e5a4f]">Chi nhánh:</span>
+                  <select
+                    aria-label="Lọc đơn hàng theo chi nhánh"
+                    value={orderBranchFilter}
+                    onChange={(e) => setOrderBranchFilter(e.target.value)}
+                    className="rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-medium text-[#3d2e24] focus:border-[#b86b4b] focus:outline-none"
+                  >
+                    <option value="all">Tất cả chi nhánh</option>
+                    {orderBranchOptions.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             {filteredOrders.length === 0 ? (
@@ -1392,7 +1461,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            {o.status === "pending" && (
+                            {canWriteOrders && o.status === "pending" && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceOrderStatus(o.id, "confirmed")}
@@ -1401,7 +1470,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                                 Xác nhận đơn
                               </button>
                             )}
-                            {o.status === "confirmed" && (
+                            {(canWriteOrders || canPackOrders) && o.status === "confirmed" && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceOrderStatus(o.id, "packing")}
@@ -1410,7 +1479,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                                 Đóng gói
                               </button>
                             )}
-                            {o.status === "packing" && (
+                            {(canWriteOrders || canPackOrders) && o.status === "packing" && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceOrderStatus(o.id, "shipping")}
@@ -1419,7 +1488,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                                 Giao NariNow 2H
                               </button>
                             )}
-                            {o.status === "shipping" && (
+                            {canWriteOrders && o.status === "shipping" && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceOrderStatus(o.id, "delivered")}
@@ -1428,7 +1497,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                                 Hoàn tất
                               </button>
                             )}
-                            {(o.status === "pending" || o.status === "confirmed") && (
+                            {canWriteOrders && (o.status === "pending" || o.status === "confirmed") && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceOrderStatus(o.id, "cancelled")}
@@ -1437,7 +1506,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                                 Hủy đơn
                               </button>
                             )}
-                            {(o.status === "shipping" || o.status === "delivered") && (
+                            {canWriteOrders && (o.status === "shipping" || o.status === "delivered") && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceOrderStatus(o.id, "returned")}
@@ -1468,7 +1537,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* TAB 5: QUẢN LÝ KHO HÀNG (WAREHOUSE & INVENTORY)                     */}
       {/* =================================================================== */}
-      {activeTab === "inventory" && (
+      {effectiveTab === "inventory" && canReadInventory && (
         <div className="space-y-6">
           <PortalPageHeader
             title="Tồn kho đa chi nhánh"
@@ -1491,6 +1560,26 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                 />
               </div>
 
+              {branches.length > 0 && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-[#6e5a4f]">Chi nhánh:</span>
+                  <select
+                    aria-label="Lọc tồn kho theo chi nhánh"
+                    value={inventoryBranchFilter}
+                    onChange={(e) => setInventoryBranchFilter(e.target.value)}
+                    className="rounded-xl border border-[#e6d5c5] bg-white px-3 py-2 text-xs font-medium text-[#3d2e24] focus:border-[#b86b4b] focus:outline-none"
+                  >
+                    <option value="all">Tất cả chi nhánh</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code ? `${b.code} - ` : ""}
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-medium text-[#6e5a4f]">Trạng thái:</span>
                 <select
@@ -1500,7 +1589,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                 >
                   <option value="all">Tất cả tình trạng</option>
                   <option value="in_stock">Còn hàng an toàn</option>
-                  <option value="low_stock">Sắp hết hàng (Low Stock)</option>
+                  <option value="low_stock">Sắp hết hàng (≤ ngưỡng báo)</option>
                   <option value="out_of_stock">Hết hàng</option>
                 </select>
               </div>
@@ -1545,6 +1634,9 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                           <div className="text-[10px] text-[#8c7568]">
                             Khả dụng: {item.availableStock}
                           </div>
+                          <div className="text-[10px] text-[#9c877a]">
+                            Ngưỡng báo: ≤ {item.reorderPoint} sp
+                          </div>
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1572,35 +1664,39 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                             {item.warehouseStatus === "in_stock"
                               ? "Còn hàng"
                               : item.warehouseStatus === "low_stock"
-                                ? "Sắp hết hàng"
+                                ? `Sắp hết (≤ ${item.reorderPoint} sp)`
                                 : "Hết hàng"}
                           </StatusBadge>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedInventoryItem(item);
-                                setStockAdjustDelta(20);
-                                setStockAdjustReason("Nhập hàng bổ sung từ Nhà phân phối");
-                              }}
-                              className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#3d2e24] hover:text-[#faf5f0]"
-                            >
-                              + Nhập kho
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedInventoryItem(item);
-                                setStockAdjustDelta(-5);
-                                setStockAdjustReason("Xuất kho điều chuyển hoặc bán lẻ");
-                              }}
-                              className="rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#6e5a4f] transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                            >
-                              - Xuất
-                            </button>
-                          </div>
+                          {canWriteInventory ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedInventoryItem(item);
+                                  setStockAdjustDelta(20);
+                                  setStockAdjustReason("Nhập hàng bổ sung từ Nhà phân phối");
+                                }}
+                                className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#3d2e24] hover:text-[#faf5f0]"
+                              >
+                                + Nhập kho
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedInventoryItem(item);
+                                  setStockAdjustDelta(-5);
+                                  setStockAdjustReason("Xuất kho điều chuyển hoặc bán lẻ");
+                                }}
+                                className="rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#6e5a4f] transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                              >
+                                - Xuất
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] font-medium text-[#8c7568]">Chỉ xem</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1673,123 +1769,60 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       )}
 
       {/* =================================================================== */}
-      {/* TAB 6: SEO & CHUẨN HÓA AI MCP CONSOLE                               */}
+      {/* TAB 6: SEO & CHUẨN HÓA AI MCP HUB                                   */}
       {/* =================================================================== */}
-      {activeTab === "mcp_seo" && (
+      {effectiveTab === "mcp_seo" && isAdmin && (
         <div className="space-y-6">
           <PortalPageHeader
-            title="AI MCP Protocol & SEO Hub"
-            badge={<StatusBadge tone="accent">JSON-RPC 2.0</StatusBadge>}
+            title="SEO & AI Hub"
+            badge={<StatusBadge tone="warning">MCP chưa mở live</StatusBadge>}
           />
 
-          {/* AI MCP Tool Playground */}
+          {/* AI MCP Status Card (no live POST /api/mcp call) */}
           <SectionCard
-            title="AI MCP Tool Playground"
-            description="Gửi yêu cầu JSON-RPC 2.0 trực tiếp tới endpoint nội bộ /api/mcp để kiểm thử các công cụ của AI Agent."
+            title="AI MCP Protocol Gateway"
+            description="Danh mục công cụ MCP dự kiến phục vụ trợ lý AI nội bộ. Trình thực thi trực tiếp đang tạm khóa theo chính sách bảo mật runtime."
             actions={
-              <code className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 font-mono text-xs font-bold text-[#3d2e24]">
-                POST /api/mcp
-              </code>
+              <StatusBadge tone="warning">
+                Chưa mở live · POST /api/mcp tạm đóng
+              </StatusBadge>
             }
           >
             <div className="space-y-4">
-              <div>
-                <p className="mb-2 text-xs font-semibold text-[#5c493e]">
-                  Chọn công cụ MCP Server:
-                </p>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {mcpTools.map((tool) => (
-                    <button
-                      key={tool.name}
-                      type="button"
-                      onClick={() => handleSelectMcpTool(tool.name)}
-                      className={cn(
-                        "rounded-xl border p-3 text-left text-xs transition",
-                        selectedMcpTool === tool.name
-                          ? "border-[#b86b4b] bg-[#faf5f0] ring-1 ring-[#b86b4b]/40"
-                          : "border-[#e6d5c5] bg-white hover:border-[#d8b89c] hover:bg-[#faf5f0]/50",
-                      )}
-                    >
-                      <div className="flex items-center gap-1.5 font-mono font-bold text-[#3d2e24]">
-                        <Code className="h-3.5 w-3.5 text-[#b86b4b]" />
-                        <span>{tool.name}</span>
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] text-[#6e5a4f]">
-                        {tool.description}
-                      </p>
-                    </button>
-                  ))}
+              <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900">
+                <Bot className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <div className="space-y-1">
+                  <p className="font-semibold text-[#3d2e24]">
+                    Endpoint <code className="font-mono">POST /api/mcp</code> chưa kích hoạt trên môi trường live
+                  </p>
+                  <p className="text-[#6e5a4f]">
+                    Để đảm bảo an toàn fail-closed và tránh gửi các yêu cầu lỗi <code className="font-mono">401 Unauthorized</code> không cần thiết, trình thực thi JSON-RPC trực tiếp đã được tạm ngưng cho đến khi cổng MCP được mở khóa cùng lớp xác thực chuyên biệt.
+                  </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 pt-2 lg:grid-cols-2">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-[#5c493e]">
-                      Tham số đầu vào (JSON arguments)
-                    </label>
-                    <span className="font-mono text-[11px] text-[#8c7568]">tools/call</span>
-                  </div>
-                  <textarea
-                    rows={8}
-                    value={mcpToolArgs}
-                    onChange={(e) => setMcpToolArgs(e.target.value)}
-                    className="w-full rounded-xl border border-[#3d2e24]/30 bg-[#1e1b18] p-3.5 font-mono text-xs text-[#f6ece3] focus:border-[#b86b4b] focus:outline-none"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={handleExecuteMcpTool}
-                      disabled={mcpExecuting}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#b86b4b] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#9f593c] disabled:opacity-50"
+              <div>
+                <p className="mb-2 text-xs font-semibold text-[#5c493e]">
+                  Danh sách công cụ MCP đã định nghĩa (chỉ xem):
+                </p>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {DEFAULT_MCP_TOOLS.map((tool) => (
+                    <div
+                      key={tool.name}
+                      className="rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/40 p-3 text-left text-xs"
                     >
-                      {mcpExecuting ? (
-                        <>
-                          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                          <span>Đang thực thi JSON-RPC...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Bot className="h-3.5 w-3.5" />
-                          <span>Thực thi Tool (JSON-RPC 2.0)</span>
-                        </>
-                      )}
-                    </button>
-                    {mcpLatency !== null && (
-                      <span className="font-mono text-xs text-[#6e5a4f]">
-                        Độ trễ: <b className="text-[#3d2e24]">{mcpLatency}ms</b>
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#5c493e]">
-                      Kết quả phản hồi JSON-RPC 2.0
-                    </span>
-                    <StatusBadge
-                      tone={
-                        mcpStatus
-                          ? mcpStatus.succeeded
-                            ? "success"
-                            : "danger"
-                          : "neutral"
-                      }
-                    >
-                      {mcpStatus
-                        ? mcpStatus.succeeded
-                          ? `Status ${mcpStatus.statusCode ?? 200} OK`
-                          : mcpStatus.statusCode
-                            ? `Status ${mcpStatus.statusCode} Error`
-                            : "Request Failed"
-                        : "Chờ thực thi"}
-                    </StatusBadge>
-                  </div>
-                  <pre className="h-[210px] overflow-auto rounded-xl border border-[#3d2e24]/30 bg-[#1e1b18] p-3.5 font-mono text-xs text-[#e6d5c5]">
-                    {mcpResponse ||
-                      "// Nhấn 'Thực thi Tool' để gửi yêu cầu JSON-RPC đến /api/mcp và xem dữ liệu thời gian thực..."}
-                  </pre>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-mono font-bold text-[#3d2e24]">
+                          <Code className="h-3.5 w-3.5 text-[#b86b4b]" />
+                          <span>{tool.name}</span>
+                        </div>
+                        <StatusBadge tone="neutral">Chưa mở</StatusBadge>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-[#6e5a4f]">
+                        {tool.description}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -1889,7 +1922,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* MODAL: THÊM KHÁCH HÀNG MỚI                                          */}
       {/* =================================================================== */}
-      {isNewUserModalOpen && (
+      {isNewUserModalOpen && canManageUsers && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-md rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
@@ -2014,7 +2047,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {/* MODAL: ĐIỀU CHỈNH TỒN KHO                                           */}
       {/* =================================================================== */}
-      {selectedInventoryItem && (
+      {selectedInventoryItem && canWriteInventory && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-md rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
@@ -2134,7 +2167,7 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
       {/* =================================================================== */}
       {selectedOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
               <div>
                 <h3 className="font-display text-base font-semibold text-[#3d2e24]">
@@ -2210,6 +2243,59 @@ export function AdminErpView({ initialSession = null }: { initialSession?: AuthS
                     {formatVND(selectedOrder.total)}
                   </p>
                 </div>
+              </div>
+
+              {/* Order Status Events Timeline */}
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#5c493e]">
+                  <History className="h-3.5 w-3.5 text-[#b86b4b]" />
+                  <span>Lịch sử trạng thái đơn hàng</span>
+                </div>
+                {selectedOrder.events && selectedOrder.events.length > 0 ? (
+                  <ol className="space-y-2.5 rounded-xl border border-[#efe2d4] bg-[#faf5f0]/40 p-3.5">
+                    {selectedOrder.events.map((ev, index) => (
+                      <li
+                        key={ev.id || `${ev.toStatus}-${index}`}
+                        className="relative flex items-start gap-3 pl-4"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1.5 h-2 w-2 rounded-full bg-[#b86b4b]"
+                        />
+                        {index < (selectedOrder.events?.length ?? 0) - 1 && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-[-14px] left-[3.5px] top-3.5 w-px bg-[#e6d5c5]"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[#1e1b18]">
+                              {ev.fromStatus
+                                ? `${getOrderStatusLabel(ev.fromStatus)} → ${getOrderStatusLabel(ev.toStatus)}`
+                                : getOrderStatusLabel(ev.toStatus)}
+                            </span>
+                            <span className="text-[11px] text-[#8c7568]">
+                              {formatDateTime(ev.createdAt)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#6e5a4f]">
+                            {ev.actorId && (
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#5c493e] ring-1 ring-[#efe2d4]">
+                                {ev.actorId}
+                              </span>
+                            )}
+                            {ev.note && <span>{ev.note}</span>}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="rounded-xl border border-[#efe2d4] bg-[#faf5f0]/40 px-3.5 py-2.5 text-[11px] text-[#8c7568]">
+                    Chưa ghi nhận sự kiện chuyển trạng thái nào cho đơn hàng này.
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-between border-t border-[#efe2d4] pt-3">

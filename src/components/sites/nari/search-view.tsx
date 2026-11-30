@@ -9,6 +9,7 @@ import { getAllCatalogProducts, categories, money } from "@/lib/catalog";
 import { getNewArrivals } from "@/lib/new-arrivals";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 import { addToCart } from "@/lib/cart";
+import { matchesVietnameseSearch, normalizeVietnameseSearch } from "@/lib/text-search";
 import { ShoppingCart, Check } from "lucide-react";
 
 export interface SearchCatalogItem {
@@ -26,21 +27,21 @@ export interface SearchCatalogItem {
   rating?: number;
 }
 
-const normalise = (text: string) =>
-  text
-    .toLocaleLowerCase("vi")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d");
-
 const categoryNameMap = new Map<string, string>(categories.map(([name, slug]) => [slug, name]));
 
 function buildSearchCatalog(liveCatalog?: LiveCatalogOverridesState): SearchCatalogItem[] {
   const map = new Map<string, SearchCatalogItem>();
+  const refCategoryMap = new Map<string, string>(
+    (liveCatalog?.references?.categories || []).map((c) => [c.slug, c.label]),
+  );
 
   // 1. All products from catalog (core, categories, deals, bestsellers, featured brands)
   for (const item of getAllCatalogProducts(liveCatalog)) {
-    const catName = categoryNameMap.get(item.category) || item.category || "Chăm sóc da & Làm đẹp";
+    const catName =
+      refCategoryMap.get(item.category) ||
+      categoryNameMap.get(item.category) ||
+      item.category ||
+      "Chăm sóc da & Làm đẹp";
     const discount =
       item.sale ||
       (item.old > item.price ? Math.round(((item.old - item.price) / item.old) * 100) : 0);
@@ -105,16 +106,17 @@ export function SearchView({ query, sort, liveCatalog }: { query: string; sort: 
   const [addedSlugs, setAddedSlugs] = useState<Record<string, boolean>>({});
 
   const catalog = buildSearchCatalog(liveCatalog);
-  const terms = normalise(query.trim()).split(/\s+/).filter(Boolean);
+  const normalizedQuery = normalizeVietnameseSearch(query);
+  const hasQuery = normalizedQuery.length > 0;
 
-  const matches = terms.length
-    ? catalog.filter(item => {
-        const text = normalise(
-          `${item.name} ${item.brand} ${item.categoryName} ${item.description}`
-        );
-        return terms.every(term => text.includes(term));
-      })
-    : [];
+  const matches = hasQuery
+    ? catalog.filter((item) =>
+        matchesVietnameseSearch(
+          `${item.name} ${item.brand} ${item.categoryName} ${item.description}`,
+          query,
+        ),
+      )
+    : catalog;
 
   const brands = Array.from(new Set(matches.map(item => item.brand).filter(Boolean)));
   const categoriesInMatches = Array.from(
@@ -165,24 +167,22 @@ export function SearchView({ query, sort, liveCatalog }: { query: string; sort: 
     range[0] !== 0 ||
     range[1] !== Infinity;
 
+  const buildSortHref = (value: string) => {
+    const params = new URLSearchParams();
+    if (hasQuery) params.set("q", query.trim());
+    params.set("sort", value);
+    return `/tim-kiem?${params.toString()}`;
+  };
+
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
       <main className="wrap search-page">
         <div className="breadcrumbs">
-          <Link href="/">Trang chủ</Link> › Từ khóa › {query}
+          <Link href="/">Trang chủ</Link> › {hasQuery ? `Từ khóa › ${query}` : "Tất cả sản phẩm"}
         </div>
 
-        {!terms.length ? (
-          <section className="search-empty">
-            <h1>Nhập từ khóa để tìm sản phẩm</h1>
-            <form action="/catalogsearch/result">
-              <input name="q" aria-label="Từ khóa tìm kiếm" required />
-              <button>Tìm kiếm</button>
-            </form>
-          </section>
-        ) : (
-          <div className="listing">
+        <div className="listing">
             <aside className="filters search-filters">
               {/* DANH MỤC FILTER */}
               {categoriesInMatches.length > 0 && (
@@ -330,8 +330,8 @@ export function SearchView({ query, sort, liveCatalog }: { query: string; sort: 
 
             <section className="listing-main">
               <div className="listing-header">
-                <h1>Kết quả tìm kiếm “{query}”</h1>
-                <span>({items.length} sản phẩm tìm thấy)</span>
+                <h1>{hasQuery ? `Kết quả tìm kiếm “${query}”` : "Tất cả sản phẩm Nari Home"}</h1>
+                <span>({items.length} sản phẩm{hasQuery ? " tìm thấy" : ""})</span>
               </div>
 
               <div className="listing-sort search-sort" role="group" aria-label="Sắp xếp sản phẩm">
@@ -340,7 +340,7 @@ export function SearchView({ query, sort, liveCatalog }: { query: string; sort: 
                     key={value}
                     className={sort === value ? "selected" : ""}
                     aria-current={sort === value ? "page" : undefined}
-                    href={`/catalogsearch/result?${new URLSearchParams({ q: query, sort: value })}`}
+                    href={buildSortHref(value)}
                   >
                     {label}
                   </Link>
@@ -451,7 +451,7 @@ export function SearchView({ query, sort, liveCatalog }: { query: string; sort: 
                 <div className="search-empty">
                   <h2>Rất tiếc, không tìm thấy sản phẩm phù hợp.</h2>
                   <p>Kiểm tra lại từ khóa hoặc xóa bớt các bộ lọc đang chọn.</p>
-                  <form action="/catalogsearch/result">
+                  <form action="/tim-kiem">
                     <input name="q" aria-label="Nhập lại từ khóa" required />
                     <button>Tìm kiếm</button>
                   </form>
@@ -462,7 +462,6 @@ export function SearchView({ query, sort, liveCatalog }: { query: string; sort: 
               )}
             </section>
           </div>
-        )}
       </main>
       <Footer />
     </>

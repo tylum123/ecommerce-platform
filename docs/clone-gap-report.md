@@ -1,5 +1,14 @@
 # Báo cáo kiểm tra clone Hasaki
 
+## Checkpoint 30/11/2026 (Wave P1 Live `e2862ce6` — Khép Kín Storefront Discovery, Customer Portal UX & Admin ERP RBAC)
+
+- **Đã đóng & nghiệm thu live trên `https://narihome.io.vn` (Version `e2862ce6-887e-4433-8b2c-a113e9abf3b5`):**
+  - **Tìm kiếm không dấu & Mega Menu/Facets PostgreSQL:** Khôi phục lọc động từ PostgreSQL (`buildDynamicPostgresFacets`), sửa bug regex `ha`, nối `Header` Mega Menu/Search Popup vào `liveCatalog`, sửa dead link `/thuong-hieu/*` & `/tim-kiem`, nối dữ liệu thật cho Campaign/Tag và thay 100% Cẩm nang Clinic cũ + ảnh `hcdn.vn` bằng 8 bài Cẩm nang Nari Home local.
+  - **Customer Portal & Mini Cart:** Chặn 404 section lạ, hiển thị mã VietQR cho đơn chờ thanh toán, bổ sung đổi mật khẩu có xác thực mật khẩu hiện tại, và tối ưu Mini Cart theo `?slugs=`.
+  - **Admin ERP & Banner CMS:** Chống orphan user khi tạo khách hàng, phân quyền chặt API/UI/KPI theo role (chấm dứt `403` ngầm), bổ sung timeline `order_events`, lọc chi nhánh và upload ảnh trực tiếp trong Banner Editor.
+  - **Kiểm chứng:** `116/116` test PASS (`0` fail, `0` skipped), `typecheck` & `lint` `0` lỗi, `cf:build` + `wrangler deploy` PASS, live probes trên `https://narihome.io.vn` đạt hợp đồng.
+- **Lộ trình tiếp theo:** Wave P2 (Voucher/Coupon & Flash Sale, Tự động hóa Loyalty/Wishlist/Cart DB, Google OAuth, Đánh giá sản phẩm verified, RMA/Bảo hành thật).
+
 ## Checkpoint 30/11/2026 (Wave P0 — Đóng Lỗi Tồn Kho ACID, Webhook, Checkout/SEO & Kích Hoạt 100% PGlite CI)
 
 - **Các khoảng cách P0 đã đóng (xác minh `111/111` test PASS, `0` skipped, `typecheck` & `lint` `0` lỗi):**

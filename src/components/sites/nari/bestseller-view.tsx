@@ -19,14 +19,13 @@ interface BestsellerViewProps {
   initialCategory?: string;
 }
 
-const BESTSELLER_CATEGORIES = [
+const FALLBACK_BESTSELLER_CATEGORIES = [
   { name: "Tất cả danh mục", slug: "" },
   { name: "Chăm Sóc Da Mặt", slug: "cham-soc-da-mat-c4.html" },
   { name: "Trang Điểm", slug: "trang-diem-c23.html" },
   { name: "Chăm Sóc Cơ Thể", slug: "cham-soc-co-the-c12.html" },
   { name: "Chăm Sóc Tóc Và Da Đầu", slug: "cham-soc-toc-c96.html" },
   { name: "Chăm Sóc Cá Nhân", slug: "cham-soc-ca-nhan-c2049.html" },
-  { name: "Phụ Kiện Điện Thoại", slug: "phu-kien-dien-thoai-c2474.html" },
   { name: "Nước Hoa", slug: "nuoc-hoa-c103.html" }
 ];
 
@@ -47,6 +46,17 @@ export function BestsellerView({
   const [priceError, setPriceError] = useState("");
 
   const allProducts = useMemo(() => getBestsellersSnapshot(liveCatalog), [liveCatalog]);
+
+  const categoryFilters = useMemo(() => {
+    const refs = liveCatalog?.references?.categories || [];
+    if (liveCatalog?.source === "postgres" && refs.length > 0) {
+      return [
+        { name: "Tất cả danh mục", slug: "" },
+        ...refs.map((c) => ({ name: c.label, slug: c.slug })),
+      ];
+    }
+    return FALLBACK_BESTSELLER_CATEGORIES;
+  }, [liveCatalog]);
 
   const brands = useMemo(() => {
     return Array.from(new Set(allProducts.map(product => product.brand))).sort();
@@ -105,7 +115,7 @@ export function BestsellerView({
 
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
       <main className="wrap bestseller-page">
         <div className="breadcrumbs">
           <Link href="/">Trang chủ</Link> › Sản Phẩm Bán Chạy
@@ -114,7 +124,7 @@ export function BestsellerView({
           <aside className="filters">
             {/* Category Filter */}
             <h3>DANH MỤC</h3>
-            {BESTSELLER_CATEGORIES.map(cat => (
+            {categoryFilters.map(cat => (
               <label key={cat.slug || "all"}>
                 <input
                   type="radio"
@@ -225,10 +235,10 @@ export function BestsellerView({
           <div className="listing-main">
             <div className="listing-header">
               <h1>Sản Phẩm Bán Chạy</h1>
-              <span>({items.length} sản phẩm mẫu)</span>
+              <span>({items.length} sản phẩm)</span>
             </div>
             <p className="bestseller-notice">
-              Danh sách và thứ hạng dựa trên dữ liệu ảnh chụp từ Nari Home ngày 13/11/2026. Giá và khuyến mãi là dữ liệu ảnh chụp; giỏ hàng là mô phỏng frontend.
+              Danh sách sản phẩm nổi bật và được yêu thích nhất tại Nari Home, cập nhật trực tiếp từ hệ thống.
             </p>
             <div className="listing-sort" role="group" aria-label="Sắp xếp sản phẩm">
               {[

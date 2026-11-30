@@ -1,5 +1,26 @@
 # Session handoff — Hasaki clone
 
+## Checkpoint 30/11/2026 (Wave P1 Hoàn Tất & Deploy Live `e2862ce6` lên `https://narihome.io.vn`)
+
+- **Track 1 — Storefront Discovery, Search Không Dấu, Facets PostgreSQL & Cẩm Nang Nari Home:**
+  - Tạo [`src/lib/text-search.ts`](src/lib/text-search.ts) (`normalizeVietnameseSearch`, `matchesVietnameseSearch`) áp dụng đồng bộ cho Header live search, `/tim-kiem`, `/api/products`, `/api/deals`, `/api/bestsellers`, và tìm kiếm cửa hàng/hỗ trợ.
+  - Truyền `liveCatalog` vào `getInteractiveUiData(liveCatalog)` trong [`header.tsx`](src/components/sites/nari/header.tsx) nối Mega Menu & Search Popup trực tiếp với danh mục/thương hiệu PostgreSQL thật; sửa link thương hiệu 404 (`/thuong-hieu/[slug]` match cả có và không có `.html`), sửa `/tim-kiem` rỗng hiển thị toàn bộ danh mục sản phẩm, đổi nút nổi `AccountDialog` từ `Heart` sang `User`, đồng nhất email `BRAND_CONFIG.supportEmail` (`cskh@narihome.io.vn`).
+  - Vá regex word-boundary `/\bha\b|hyaluronic/i` & bổ sung `buildDynamicPostgresFacets()` trong [`category-facets.ts`](src/lib/category-facets.ts) kích hoạt lại bộ lọc thuộc tính cho PostgreSQL tại [`catalog-view.tsx`](src/components/sites/nari/catalog-view.tsx); sửa màu thông báo lỗi Review/Q&A ở `product-rich-sections.tsx`; bổ sung sort `topsale` ở `new-arrivals.tsx`; gỡ copy cũ `13/11/2026` / `Đã bán 50%` trên Deals & Bestsellers.
+  - Nối sản phẩm khuyến mãi live cho `/campaign/wow`, `/campaign/[slug]`, `/tag/[slug]` (`selectPromotionalMemberSlugs`), đồng bộ Luxury Silk trên `campaign-wow-view.tsx`; viết lại hoàn toàn 8 bài Cẩm nang chăm sóc da Nari Home tại `src/lib/support-stores.ts`, `/cam-nang.html` & `/cam-nang/[slug]` (0 nội dung Clinic, 0 ảnh CDN `hcdn.vn`, trả `404` cho slug lạ).
+- **Track 2 — Customer Portal UX, Đổi Mật Khẩu & Mini Cart Drawer:**
+  - Whitelist chặt 7 section hợp lệ trong [`src/app/khach-hang/[section]/page.tsx`](src/app/khach-hang/[section]/page.tsx) (trả `notFound()` cho `lich-hen`/slug lạ); sửa link `"Tra cứu chi tiết"` truyền `?code=`, đồng bộ nhãn hủy `"Đã hủy"`, hiển thị mã **VietQR** thanh toán cho đơn `pending` + `unpaid`, và bổ sung form **Đổi mật khẩu** tại tab `tai-khoan` (xác thực `currentPassword` bằng `signInWithPassword` trong `PUT /api/auth/recovery`).
+  - Bổ sung `GET /api/products?slugs=...` (tối đa 50 slugs) và chuyển `StorefrontCartDrawer` sang fetch chính xác theo `slugs` đang có trong giỏ (không bị giới hạn 100 SP, không gọi API khi giỏ rỗng); bổ sung nút tiếp tục an toàn khi đã đăng nhập tại `/dang-nhap?redirect=...`.
+- **Track 3 — Admin ERP RBAC, Chống Orphan User, Timeline Đơn Hàng & Upload Ảnh Banner:**
+  - Validate đầy đủ input trước `auth.admin.createUser` và rollback `auth.admin.deleteUser` khi DB lỗi trong [`src/app/api/admin/users/route.ts`](src/app/api/admin/users/route.ts).
+  - Scope KPI theo quyền thực tế (`users:read` / `staff:read` / `inventory:read`) trong `getPostgresAdminDashboardKpis`, hydrate mảng `events` (`nari_orders.order_events`) vào `ErpOrderRecord`, truyền `permissions` vào `AdminErpView` (chấm dứt gọi API gây `403` ngầm, ẩn/hiện tab & nút theo quyền, thêm timeline đơn hàng, bộ lọc chi nhánh, sửa ngưỡng tồn thấp theo `reorderPoint`).
+  - Thêm nút **"Tải ảnh lên"** trực tiếp qua `POST /api/admin/upload` trong [`admin-banner-editor.tsx`](src/components/sites/nari/admin-banner-editor.tsx).
+- **Kiểm chứng & Triển khai Production (`https://narihome.io.vn`):**
+  - Thêm [`test/wave-p1-features.test.cjs`](test/wave-p1-features.test.cjs); `node --test test/*.mjs test/*.cjs`: **`116` passed, `0` failed, `0` skipped** (100% PGlite ACID/RLS pass).
+  - `npm run typecheck`: **PASS** (`0` errors); `npm run lint`: **PASS** (`0` errors, `0` warnings).
+  - `npm run cf:build`: **PASS** (`23/23` static pages + `ƒ Proxy (Middleware)`).
+  - `npx wrangler deploy`: **PASS**, Version ID **`e2862ce6-887e-4433-8b2c-a113e9abf3b5`**, `Worker Startup Time: 200 ms`, `43` static assets uploaded.
+  - Live HTTPS Probes (`https://narihome.io.vn`): `/api/health` → `200` (`db: "connected"`), `/api/products?q=tinh%20chat` → `200` (trả đúng serum không dấu), `/thuong-hieu/nari-lab` → `200`, `/tim-kiem` → `200`, `/cam-nang.html` → `200`, `/api/stores` → `200`, `/api/admin/orders` → `401`, `/khach-hang/lich-hen` → streaming `404`, `/quan-tri` → streaming redirect `/dang-nhap`.
+
 ## Checkpoint 30/11/2026 (Wave P0 Hoàn Tất — ACID Inventory Lifecycle, Checkout/Cart/SEO Hardening & 111/111 PGlite CI Tests)
 
 - **Vòng đời tồn kho ACID & Payment Webhook (`src/lib/server/postgres-order-service.ts`, `postgres-payment-webhook-service.ts`, `postgres-erp-service.ts`):**

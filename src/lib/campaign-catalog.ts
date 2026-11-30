@@ -28,3 +28,39 @@ export function getCampaignProducts(
     return product && !hidden.has(slug) ? [product] : [];
   });
 }
+
+/**
+ * Selects active, priced promotional product slugs from an authoritative live catalog.
+ * Excludes hidden/deleted rows and zero-price placeholders; prefers discounted items when available.
+ */
+export function selectPromotionalMemberSlugs(
+  catalog: LiveCatalogOverridesState,
+): string[] {
+  if (catalog.source !== "postgres") {
+    return [];
+  }
+
+  const hidden = new Set(catalog.deletedSlugs);
+  const activePriced = Object.values(catalog.products).filter(
+    (product) =>
+      Boolean(product?.slug) &&
+      !hidden.has(product.slug) &&
+      typeof product.price === "number" &&
+      product.price > 0,
+  );
+
+  if (activePriced.length === 0) {
+    return [];
+  }
+
+  const discounted = activePriced
+    .filter(
+      (product) =>
+        (typeof product.sale === "number" && product.sale > 0) ||
+        (typeof product.old === "number" && product.old > product.price),
+    )
+    .sort((a, b) => (b.sale || 0) - (a.sale || 0));
+
+  const chosen = discounted.length > 0 ? discounted : activePriced;
+  return chosen.map((product) => product.slug);
+}

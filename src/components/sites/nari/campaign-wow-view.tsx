@@ -13,6 +13,8 @@ import {
   Check,
   Sparkles,
   Tag,
+  ShieldCheck,
+  RotateCcw,
 } from "lucide-react";
 import { Header } from "@/components/sites/nari/header";
 import { Footer } from "@/components/sites/nari/footer";
@@ -25,6 +27,7 @@ import {
 } from "@/lib/campaigns-location";
 import { money } from "@/lib/catalog";
 import { addToCart } from "@/lib/cart";
+import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 
 interface CampaignProductItem {
   slug: string;
@@ -38,7 +41,15 @@ interface CampaignProductItem {
   isFlashDeal?: boolean;
 }
 
-export function CampaignWowView({ campaignData, products: allCampaignProducts }: { campaignData: CampaignWowData; products: CampaignProductItem[] }) {
+export function CampaignWowView({
+  campaignData,
+  products: allCampaignProducts,
+  liveCatalog,
+}: {
+  campaignData: CampaignWowData;
+  products: CampaignProductItem[];
+  liveCatalog?: LiveCatalogOverridesState;
+}) {
   const [selectedSlot, setSelectedSlot] = useState<string>(
     campaignData.flashSlots[0]?.id || "slot-09"
   );
@@ -116,11 +127,11 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
 
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
 
-      <main style={{ backgroundColor: "#f5f5f5", minHeight: "100vh", paddingBottom: "50px" }}>
+      <main style={{ backgroundColor: "#faf5f0", minHeight: "100vh", paddingBottom: "50px" }}>
         {/* Top Breadcrumb & Location Strip */}
-        <div style={{ backgroundColor: "#ffffff", borderBottom: "1px solid #e5e7eb" }}>
+        <div style={{ backgroundColor: "#ffffff", borderBottom: "1px solid #ebd6c4" }}>
           <div className="wrap" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0" }}>
             <nav className="breadcrumbs" aria-label="Breadcrumb" style={{ padding: 0 }}>
               <Link href="/">Trang chủ</Link>
@@ -135,18 +146,20 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                 display: "flex",
                 alignItems: "center",
                 gap: "6px",
-                border: "1px solid #cfe8d9",
-                background: "#f0f9f4",
+                border: "1px solid #ebd6c4",
+                background: "#faf5f0",
                 padding: "6px 12px",
                 borderRadius: "20px",
                 fontSize: "12px",
-                color: "#276245",
+                color: "#3d2e24",
                 fontWeight: 500,
               }}
             >
               <MapPin size={14} color="#3d2e24" />
               <span>Giao đến: <strong>{userLocation}</strong></span>
-              <span style={{ color: "#e85029", marginLeft: "4px" }}>⚡ NariNow 2H</span>
+              <span style={{ color: "#b86b4b", marginLeft: "4px", display: "inline-flex", alignItems: "center", gap: "3px", fontWeight: 700 }}>
+                <Zap size={12} /> NariNow 2H
+              </span>
             </button>
           </div>
         </div>
@@ -155,11 +168,11 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
         <div className="wrap" style={{ marginTop: "14px" }}>
           <div
             style={{
-              background: "linear-gradient(135deg, #1e4d36 0%, #2f7a55 50%, #4da277 100%)",
+              background: "linear-gradient(135deg, #3d2e24 0%, #5c3d2e 55%, #b86b4b 100%)",
               borderRadius: "12px",
               padding: "24px 28px",
               color: "#ffffff",
-              boxShadow: "0 4px 15px rgba(0, 0, 0, 0.08)",
+              boxShadow: "0 4px 15px rgba(61, 46, 36, 0.14)",
               position: "relative",
               overflow: "hidden",
             }}
@@ -170,7 +183,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                   display: "inline-flex",
                   alignItems: "center",
                   gap: "6px",
-                  backgroundColor: "rgba(255, 255, 255, 0.2)",
+                  backgroundColor: "rgba(255, 255, 255, 0.18)",
                   padding: "4px 12px",
                   borderRadius: "16px",
                   fontSize: "12px",
@@ -197,7 +210,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
                 <span
                   style={{
-                    backgroundColor: "#ff7800",
+                    backgroundColor: "#b86b4b",
                     color: "#ffffff",
                     padding: "5px 12px",
                     borderRadius: "4px",
@@ -212,8 +225,8 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                 </span>
                 <span
                   style={{
-                    backgroundColor: "#ffffff",
-                    color: "#1e4d36",
+                    backgroundColor: "#faf5f0",
+                    color: "#3d2e24",
                     padding: "5px 12px",
                     borderRadius: "4px",
                     fontWeight: 600,
@@ -223,7 +236,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                     gap: "5px",
                   }}
                 >
-                  <Zap size={14} color="#ff7800" /> NARINOW 2H TOÀN QUỐC
+                  <Zap size={14} color="#b86b4b" /> NARINOW 2H TOÀN QUỐC
                 </span>
                 <a
                   href="https://narihome.io.vn/campaign/wow"
@@ -233,10 +246,10 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "6px",
-                    color: "#ffffff",
+                    color: "#faf5f0",
                     fontSize: "12px",
                     textDecoration: "underline",
-                    opacity: 0.9,
+                    opacity: 0.92,
                     marginLeft: "8px",
                   }}
                 >
@@ -285,13 +298,13 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
         <div className="wrap" style={{ marginTop: "16px" }}>
           <div
             style={{
-              backgroundColor: "#2c3e50",
+              backgroundColor: "#3d2e24",
               borderRadius: "8px",
               padding: "6px",
               display: "grid",
               gridTemplateColumns: `repeat(${campaignData.flashSlots.length}, 1fr)`,
               gap: "6px",
-              boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
+              boxShadow: "0 2px 8px rgba(61, 46, 36, 0.12)",
             }}
           >
             {campaignData.flashSlots.map((slot) => {
@@ -302,7 +315,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                   type="button"
                   onClick={() => setSelectedSlot(slot.id)}
                   style={{
-                    backgroundColor: isSelected ? "#e85029" : "transparent",
+                    backgroundColor: isSelected ? "#b86b4b" : "transparent",
                     color: "#ffffff",
                     border: "none",
                     borderRadius: "6px",
@@ -323,16 +336,20 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                   <span
                     style={{
                       fontSize: "11px",
-                      opacity: isSelected ? 1 : 0.8,
+                      opacity: isSelected ? 1 : 0.85,
                       fontWeight: isSelected ? 700 : 500,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
                     }}
                   >
-                    {slot.label} {isSelected ? "🔥" : ""}
+                    {slot.label}
+                    {isSelected && <Flame size={12} />}
                   </span>
                   <span
                     style={{
                       fontSize: "10px",
-                      backgroundColor: isSelected ? "rgba(0, 0, 0, 0.25)" : "rgba(255, 255, 255, 0.12)",
+                      backgroundColor: isSelected ? "rgba(0, 0, 0, 0.2)" : "rgba(255, 255, 255, 0.14)",
                       padding: "2px 8px",
                       borderRadius: "10px",
                       marginTop: "2px",
@@ -348,8 +365,8 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
           {/* Slot Highlight Notice */}
           <div
             style={{
-              backgroundColor: "#fff0e8",
-              border: "1px solid #ffd2be",
+              backgroundColor: "#f6ece3",
+              border: "1px solid #ebd6c4",
               borderRadius: "6px",
               padding: "10px 16px",
               marginTop: "8px",
@@ -357,17 +374,17 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
               alignItems: "center",
               justifyContent: "space-between",
               fontSize: "13px",
-              color: "#c2410c",
+              color: "#703c27",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <Flame size={18} color="#e85029" />
+              <Flame size={18} color="#b86b4b" />
               <span>
                 Khung giờ <strong>{activeSlot.time}</strong> ({activeSlot.label}):{" "}
                 <strong>{activeSlot.badge}</strong> — Số lượng ưu đãi có hạn, giá áp dụng tự động trong khung giờ!
               </span>
             </div>
-            <span style={{ fontSize: "11px", color: "#666" }}>
+            <span style={{ fontSize: "11px", color: "#6e5a4f" }}>
               Cập nhật trực tiếp từ hệ thống Flash Deal Nari Home
             </span>
           </div>
@@ -380,7 +397,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
               backgroundColor: "#ffffff",
               borderRadius: "8px",
               padding: "14px 18px",
-              border: "1px solid #e5e7eb",
+              border: "1px solid #ebd6c4",
               display: "flex",
               flexDirection: "column",
               gap: "12px",
@@ -388,7 +405,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
           >
             {/* Brand Filter Buttons */}
             <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "12px", fontWeight: 700, color: "#374151", minWidth: "90px" }}>
+              <span style={{ fontSize: "12px", fontWeight: 700, color: "#3d2e24", minWidth: "90px" }}>
                 Thương hiệu:
               </span>
               {availableBrands.map((brand) => (
@@ -400,9 +417,9 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                     padding: "5px 12px",
                     fontSize: "12px",
                     borderRadius: "16px",
-                    border: selectedBrand === brand ? "1px solid #3d2e24" : "1px solid #e5e7eb",
-                    backgroundColor: selectedBrand === brand ? "#e8f4ed" : "#f9fafb",
-                    color: selectedBrand === brand ? "#23553e" : "#4b5563",
+                    border: selectedBrand === brand ? "1px solid #3d2e24" : "1px solid #ebd6c4",
+                    backgroundColor: selectedBrand === brand ? "#f6ece3" : "#faf5f0",
+                    color: selectedBrand === brand ? "#3d2e24" : "#6e5a4f",
                     fontWeight: selectedBrand === brand ? 700 : 500,
                     cursor: "pointer",
                   }}
@@ -414,7 +431,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
 
             {/* Price Filter Buttons */}
             <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "12px", fontWeight: 700, color: "#374151", minWidth: "90px" }}>
+              <span style={{ fontSize: "12px", fontWeight: 700, color: "#3d2e24", minWidth: "90px" }}>
                 Khoảng giá:
               </span>
               {[
@@ -431,9 +448,9 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                     padding: "5px 12px",
                     fontSize: "12px",
                     borderRadius: "16px",
-                    border: selectedPriceRange === p.id ? "1px solid #3d2e24" : "1px solid #e5e7eb",
-                    backgroundColor: selectedPriceRange === p.id ? "#e8f4ed" : "#f9fafb",
-                    color: selectedPriceRange === p.id ? "#23553e" : "#4b5563",
+                    border: selectedPriceRange === p.id ? "1px solid #3d2e24" : "1px solid #ebd6c4",
+                    backgroundColor: selectedPriceRange === p.id ? "#f6ece3" : "#faf5f0",
+                    color: selectedPriceRange === p.id ? "#3d2e24" : "#6e5a4f",
                     fontWeight: selectedPriceRange === p.id ? 700 : 500,
                     cursor: "pointer",
                   }}
@@ -450,17 +467,17 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                 justifyContent: "space-between",
                 alignItems: "center",
                 paddingTop: "10px",
-                borderTop: "1px solid #f3f4f6",
+                borderTop: "1px solid #f0e6dc",
                 flexWrap: "wrap",
                 gap: "10px",
               }}
             >
-              <div style={{ fontSize: "13px", color: "#6b7280" }}>
+              <div style={{ fontSize: "13px", color: "#6e5a4f" }}>
                 Tìm thấy <strong>{displayedProducts.length}</strong> sản phẩm trong đợt Campaign WOW
               </div>
 
               <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                <span style={{ fontSize: "12px", color: "#6b7280" }}>Sắp xếp theo:</span>
+                <span style={{ fontSize: "12px", color: "#6e5a4f" }}>Sắp xếp theo:</span>
                 {(
                   [
                     { id: "popular", label: "Nổi bật" },
@@ -478,9 +495,9 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                       padding: "5px 10px",
                       fontSize: "12px",
                       borderRadius: "4px",
-                      border: sortBy === s.id ? "1px solid #e85029" : "1px solid #d1d5db",
-                      backgroundColor: sortBy === s.id ? "#fff5f0" : "#ffffff",
-                      color: sortBy === s.id ? "#e85029" : "#374151",
+                      border: sortBy === s.id ? "1px solid #b86b4b" : "1px solid #ebd6c4",
+                      backgroundColor: sortBy === s.id ? "#faf5f0" : "#ffffff",
+                      color: sortBy === s.id ? "#b86b4b" : "#3d2e24",
                       fontWeight: sortBy === s.id ? 700 : 400,
                       cursor: "pointer",
                     }}
@@ -569,7 +586,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                             position: "absolute",
                             top: "8px",
                             left: "8px",
-                            backgroundColor: "#e85029",
+                            backgroundColor: "#b86b4b",
                             color: "#ffffff",
                             fontSize: "11px",
                             fontWeight: 800,
@@ -636,7 +653,7 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
 
                       <div style={{ marginTop: "auto" }}>
                         <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
-                          <strong style={{ fontSize: "16px", color: "#e85029", fontWeight: 700 }}>
+                          <strong style={{ fontSize: "16px", color: "#b86b4b", fontWeight: 700 }}>
                             {money(product.price)}
                           </strong>
                           {product.old > product.price && (
@@ -656,8 +673,8 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
                             padding: "8px 12px",
                             fontSize: "12px",
                             fontWeight: 600,
-                            border: isJustAdded ? "1px solid #16a34a" : "1px solid #3d2e24",
-                            backgroundColor: isJustAdded ? "#16a34a" : "#ffffff",
+                            border: isJustAdded ? "1px solid #b86b4b" : "1px solid #3d2e24",
+                            backgroundColor: isJustAdded ? "#b86b4b" : "#ffffff",
                             color: isJustAdded ? "#ffffff" : "#3d2e24",
                             borderRadius: "4px",
                             cursor: "pointer",
@@ -733,37 +750,37 @@ export function CampaignWowView({ campaignData, products: allCampaignProducts }:
               backgroundColor: "#ffffff",
               borderRadius: "8px",
               padding: "18px 24px",
-              border: "1px solid #e5e7eb",
+              border: "1px solid #ebd6c4",
               display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
               gap: "16px",
               fontSize: "12px",
-              color: "#4b5563",
+              color: "#6e5a4f",
             }}
           >
             <div>
-              <strong style={{ color: "#1e4d36", display: "block", marginBottom: "4px" }}>
-                ✓ 100% Chính Hãng
+              <strong style={{ color: "#3d2e24", display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                <ShieldCheck size={14} color="#b86b4b" /> 100% Chính Hãng
               </strong>
               <span>Cam kết đền bù 200% nếu phát hiện hàng giả, hàng nhái từ Nari Home.</span>
             </div>
             <div>
-              <strong style={{ color: "#1e4d36", display: "block", marginBottom: "4px" }}>
-                ⚡ NariNow Giao 2H
+              <strong style={{ color: "#3d2e24", display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                <Zap size={14} color="#b86b4b" /> NariNow Giao 2H
               </strong>
-              <span>Giao siêu tốc nội thành cho đơn hàng đủ điều kiện tại hơn 100 chi nhánh.</span>
+              <span>Giao siêu tốc nội thành cho đơn hàng đủ điều kiện tại Hệ thống cửa hàng Nari Home.</span>
             </div>
             <div>
-              <strong style={{ color: "#1e4d36", display: "block", marginBottom: "4px" }}>
-                ↻ Đổi Trả 14 Ngày
+              <strong style={{ color: "#3d2e24", display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                <RotateCcw size={14} color="#b86b4b" /> Đổi Trả 30 Ngày
               </strong>
-              <span>Miễn phí đổi trả trong 14 ngày nếu lỗi từ nhà sản xuất hoặc kích ứng.</span>
+              <span>Miễn phí đổi trả trong 30 ngày nếu lỗi từ nhà sản xuất theo chính sách Nari Home.</span>
             </div>
             <div>
-              <strong style={{ color: "#1e4d36", display: "block", marginBottom: "4px" }}>
-                🏷 Giá Luôn Tốt Nhất
+              <strong style={{ color: "#3d2e24", display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                <Tag size={14} color="#b86b4b" /> Giá Luôn Tốt Nhất
               </strong>
-              <span>Chính sách ở đâu rẻ hơn Nari Home hoàn tiền chênh lệch.</span>
+              <span>Ưu đãi trực tiếp minh bạch theo từng khung giờ khuyến mãi chính hãng.</span>
             </div>
           </div>
         </div>

@@ -8,6 +8,7 @@ import {
   type BranchStock,
   type ErpBranchSummary,
   type ErpDashboardKpis,
+  type ErpOrderEvent,
   type ErpOrderItem,
   type ErpOrderRecord,
   type ErpOrderStatus,
@@ -159,6 +160,70 @@ export async function listPostgresAdminUsers(
   return result.rows.map(mapUserRow);
 }
 
+export interface ValidatedAdminCustomerInput {
+  email: string;
+  fullName: string;
+  phone: string;
+  address: string;
+  tier: UserTier;
+  loyaltyPoints: number;
+}
+
+/** Validate admin customer creation payload before provisioning Auth or writing DB rows. */
+export function validateAdminCustomerInput(
+  input: {
+    email?: unknown;
+    fullName?: unknown;
+    phone?: unknown;
+    address?: unknown;
+    tier?: unknown;
+    loyaltyPoints?: unknown;
+  },
+  options?: { requirePhone?: boolean },
+): ValidatedAdminCustomerInput {
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  const fullName = typeof input.fullName === "string" ? input.fullName.trim() : "";
+  const phone = typeof input.phone === "string" ? input.phone.trim() : "";
+  const address = typeof input.address === "string" ? input.address.trim().slice(0, 500) : "";
+  const rawTier =
+    input.tier === undefined || input.tier === null || input.tier === ""
+      ? "Member"
+      : typeof input.tier === "string"
+        ? input.tier.trim()
+        : "";
+  const loyaltyPoints = input.loyaltyPoints === undefined ? 0 : input.loyaltyPoints;
+
+  if (!fullName || fullName.length > 160) {
+    throw new ErpServiceError("USER_FULLNAME_REQUIRED", 400, "Vui lòng nhập họ và tên khách hàng hợp lệ.");
+  }
+  if (!email || email.length > 254 || !EMAIL_REGEX.test(email)) {
+    throw new ErpServiceError("USER_EMAIL_INVALID", 400, "Email khách hàng không hợp lệ.");
+  }
+  if (options?.requirePhone ? !PHONE_REGEX.test(phone) : Boolean(phone) && !PHONE_REGEX.test(phone)) {
+    throw new ErpServiceError("USER_PHONE_INVALID", 400, "Số điện thoại phải gồm 10 chữ số bắt đầu bằng 0.");
+  }
+  if (!VALID_TIERS.has(rawTier as UserTier)) {
+    throw new ErpServiceError("USER_TIER_INVALID", 400, "Hạng thẻ khách hàng không hợp lệ.");
+  }
+  if (
+    typeof loyaltyPoints !== "number" ||
+    !Number.isInteger(loyaltyPoints) ||
+    loyaltyPoints < 0 ||
+    loyaltyPoints > 100_000_000
+  ) {
+    throw new ErpServiceError("USER_POINTS_INVALID", 400, "Điểm thưởng không hợp lệ.");
+  }
+
+  return {
+    email,
+    fullName,
+    phone,
+    address,
+    tier: rawTier as UserTier,
+    loyaltyPoints,
+  };
+}
+
 /** Insert a customer profile record linked to an existing auth.users UUID. */
 export async function createPostgresAdminCustomerProfile(
   database: CatalogSqlDatabase,
@@ -173,28 +238,11 @@ export async function createPostgresAdminCustomerProfile(
   },
 ): Promise<UserRecord> {
   const userId = typeof input.userId === "string" ? input.userId.trim() : "";
-  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-  const fullName = typeof input.fullName === "string" ? input.fullName.trim() : "";
-  const phone = typeof input.phone === "string" ? input.phone.trim() : "";
-  const address = typeof input.address === "string" ? input.address.trim().slice(0, 500) : "";
-  const tier: UserTier = input.tier && VALID_TIERS.has(input.tier) ? input.tier : "Member";
-  const loyaltyPoints = input.loyaltyPoints ?? 0;
-
   if (!UUID_REGEX.test(userId)) {
     throw new ErpServiceError("USER_ID_INVALID", 400, "Mã UUID người dùng không hợp lệ.");
   }
-  if (!email || email.length > 254 || !EMAIL_REGEX.test(email)) {
-    throw new ErpServiceError("USER_EMAIL_INVALID", 400, "Email khách hàng không hợp lệ.");
-  }
-  if (!fullName || fullName.length > 160) {
-    throw new ErpServiceError("USER_FULLNAME_REQUIRED", 400, "Vui lòng nhập họ và tên khách hàng hợp lệ.");
-  }
-  if (phone && !PHONE_REGEX.test(phone)) {
-    throw new ErpServiceError("USER_PHONE_INVALID", 400, "Số điện thoại phải gồm 10 chữ số bắt đầu bằng 0.");
-  }
-  if (!Number.isInteger(loyaltyPoints) || loyaltyPoints < 0 || loyaltyPoints > 100_000_000) {
-    throw new ErpServiceError("USER_POINTS_INVALID", 400, "Điểm thưởng không hợp lệ.");
-  }
+
+  const { email, fullName, phone, address, tier, loyaltyPoints } = validateAdminCustomerInput(input);
 
   const inserted = await database.query(
     `INSERT INTO nari_identity.customer_profiles (
@@ -433,10 +481,10 @@ async function hydrateOrders(
       [orderIds],
     ),
     database.query(
-      `SELECT DISTINCT ON (order_id) order_id, actor_id
+      `SELECT id, order_id, from_status, to_status, actor_id, note, created_at
        FROM nari_orders.order_events
        WHERE order_id = ANY($1::text[])
-       ORDER BY order_id, created_at DESC`,
+       ORDER BY order_id ASC, created_at ASC, id ASC`,
       [orderIds],
     ),
   ]);
@@ -457,9 +505,21 @@ async function hydrateOrders(
   }
 
   const actorByOrder = new Map<string, string>();
+  const eventsByOrder = new Map<string, ErpOrderEvent[]>();
   for (const row of eventsRes.rows) {
+    const orderId = String(row.order_id ?? "");
     const actor = asNullableString(row.actor_id);
-    if (actor) actorByOrder.set(String(row.order_id ?? ""), actor);
+    if (actor) actorByOrder.set(orderId, actor);
+    const list = eventsByOrder.get(orderId) ?? [];
+    list.push({
+      id: String(row.id ?? ""),
+      fromStatus: asNullableString(row.from_status),
+      toStatus: String(row.to_status ?? ""),
+      actorId: actor ?? "",
+      note: typeof row.note === "string" ? row.note : "",
+      createdAt: asTimestamp(row.created_at),
+    });
+    eventsByOrder.set(orderId, list);
   }
 
   return orderRows.map((row) => {
@@ -497,6 +557,7 @@ async function hydrateOrders(
       assignedStaffName: actorId && actorId !== "customer:checkout" ? actorId : "",
       version: asInt(row.version, 1),
       notes: typeof row.notes === "string" && row.notes ? row.notes : undefined,
+      events: eventsByOrder.get(id) ?? [],
     };
   });
 }
@@ -1011,11 +1072,33 @@ export async function adjustPostgresAdminInventoryStock(
   return { updatedItem, auditLog };
 }
 
-/** Aggregate live PostgreSQL KPIs for the ERP Admin Dashboard. */
+export interface AdminDashboardKpiOptions {
+  scopedBranchId?: string | null;
+  canReadUsers?: boolean;
+  canReadStaff?: boolean;
+  canReadInventory?: boolean;
+}
+
+/** Aggregate live PostgreSQL KPIs for the ERP Admin Dashboard, strictly scoped by RBAC permissions. */
 export async function getPostgresAdminDashboardKpis(
   database: CatalogSqlDatabase,
-  scopedBranchId?: string | null,
+  options?: string | null | AdminDashboardKpiOptions,
 ): Promise<ErpDashboardKpis> {
+  const normalizedOptions: AdminDashboardKpiOptions =
+    typeof options === "string" || options === null || options === undefined
+      ? {
+          scopedBranchId: options ?? null,
+          canReadUsers: true,
+          canReadStaff: true,
+          canReadInventory: true,
+        }
+      : options;
+
+  const scopedBranchId = normalizedOptions.scopedBranchId ?? null;
+  const canReadUsers = normalizedOptions.canReadUsers === true;
+  const canReadStaff = normalizedOptions.canReadStaff === true;
+  const canReadInventory = normalizedOptions.canReadInventory === true;
+
   const orderWhere = scopedBranchId ? "WHERE branch_id = $1" : "";
   const orderParams = scopedBranchId ? [scopedBranchId] : [];
   const staffWhere = scopedBranchId
@@ -1040,34 +1123,50 @@ export async function getPostgresAdminDashboardKpis(
        ${orderWhere}`,
       orderParams,
     ),
-    database.query(
-      `SELECT COUNT(*)::int AS total_customers
-       FROM nari_identity.customer_profiles`,
-    ),
-    database.query(
-      `SELECT
-         COUNT(*)::int AS total_staff,
-         COUNT(*) FILTER (WHERE active = true)::int AS active_staff
-       FROM nari_identity.provisioned_identities
-       ${staffWhere}`,
-      orderParams,
-    ),
-    listPostgresAdminInventory(database, { scopedBranchId }),
-    listPostgresAdminInventoryMovements(database, 6, scopedBranchId),
+    canReadUsers
+      ? database.query(
+          `SELECT COUNT(*)::int AS total_customers
+           FROM nari_identity.customer_profiles`,
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    canReadStaff
+      ? database.query(
+          `SELECT
+             COUNT(*)::int AS total_staff,
+             COUNT(*) FILTER (WHERE active = true)::int AS active_staff
+           FROM nari_identity.provisioned_identities
+           ${staffWhere}`,
+          orderParams,
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    canReadInventory
+      ? listPostgresAdminInventory(database, { scopedBranchId })
+      : Promise.resolve({ inventory: [] as InventoryRecord[], branches: [] as ErpBranchSummary[] }),
+    canReadInventory
+      ? listPostgresAdminInventoryMovements(database, 6, scopedBranchId)
+      : Promise.resolve([] as InventoryAuditLog[]),
   ]);
 
   const orderRow = orderAggRes.rows[0] ?? {};
   const customerRow = customerAggRes.rows[0] ?? {};
   const staffRow = staffAggRes.rows[0] ?? {};
 
-  const inStockCount = invRes.inventory.filter((i) => i.warehouseStatus === "in_stock").length;
-  const lowStockCount = invRes.inventory.filter((i) => i.warehouseStatus === "low_stock").length;
-  const outOfStockCount = invRes.inventory.filter((i) => i.warehouseStatus === "out_of_stock").length;
-  const lowStockItems = invRes.inventory
-    .filter((i) => i.warehouseStatus === "low_stock" || i.warehouseStatus === "out_of_stock")
-    .slice(0, 8);
+  const inStockCount = canReadInventory
+    ? invRes.inventory.filter((i) => i.warehouseStatus === "in_stock").length
+    : 0;
+  const lowStockCount = canReadInventory
+    ? invRes.inventory.filter((i) => i.warehouseStatus === "low_stock").length
+    : 0;
+  const outOfStockCount = canReadInventory
+    ? invRes.inventory.filter((i) => i.warehouseStatus === "out_of_stock").length
+    : 0;
+  const lowStockItems = canReadInventory
+    ? invRes.inventory
+        .filter((i) => i.warehouseStatus === "low_stock" || i.warehouseStatus === "out_of_stock")
+        .slice(0, 8)
+    : [];
 
-  const totalCustomers = asInt(customerRow.total_customers, 0);
+  const totalCustomers = canReadUsers ? asInt(customerRow.total_customers, 0) : 0;
 
   return {
     totalRevenue: asInt(orderRow.total_revenue, 0),
@@ -1078,9 +1177,9 @@ export async function getPostgresAdminDashboardKpis(
     cancelledOrdersCount: asInt(orderRow.cancelled_count, 0),
     totalCustomers,
     activeCustomers: totalCustomers,
-    totalStaff: asInt(staffRow.total_staff, 0),
-    activeStaff: asInt(staffRow.active_staff, 0),
-    totalSkus: invRes.inventory.length,
+    totalStaff: canReadStaff ? asInt(staffRow.total_staff, 0) : 0,
+    activeStaff: canReadStaff ? asInt(staffRow.active_staff, 0) : 0,
+    totalSkus: canReadInventory ? invRes.inventory.length : 0,
     inStockCount,
     lowStockCount,
     outOfStockCount,

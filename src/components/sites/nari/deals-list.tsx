@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { ProductCard } from "@/components/sites/nari/product-card";
 import type { DealProduct } from "@/lib/deals-bestsellers";
 import type { Product } from "@/lib/catalog";
+import { matchesVietnameseSearch } from "@/lib/text-search";
 
 export function DealsList({ items }: { items: readonly DealProduct[] }) {
   const [search, setSearch] = useState("");
@@ -18,9 +19,8 @@ export function DealsList({ items }: { items: readonly DealProduct[] }) {
     let result = items.slice();
 
     if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(
-        p => p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q)
+      result = result.filter((p) =>
+        matchesVietnameseSearch(`${p.name} ${p.brand}`, search),
       );
     }
 
@@ -147,16 +147,27 @@ export function DealsList({ items }: { items: readonly DealProduct[] }) {
       {displayedItems.length ? (
         <div className="deals-grid">
           {displayedItems.map(product => {
-            const percent = product.deal?.bought_percent ?? product.progress ?? 50;
+            const realPercent =
+              typeof product.deal?.bought_percent === "number"
+                ? product.deal.bought_percent
+                : typeof product.progress === "number"
+                  ? product.progress
+                  : undefined;
             return (
               <div className="deals-item" key={product.slug} style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                <ProductCard product={{ ...(product as Product), progress: percent }} />
+                <ProductCard
+                  product={
+                    realPercent !== undefined
+                      ? { ...(product as Product), progress: realPercent }
+                      : (product as Product)
+                  }
+                />
               </div>
             );
           })}
         </div>
       ) : (
-        <p className="empty-list">Chưa có sản phẩm mẫu trong danh mục này.</p>
+        <p className="empty-list">Hiện chưa có sản phẩm ưu đãi trong danh mục này.</p>
       )}
     </div>
   );

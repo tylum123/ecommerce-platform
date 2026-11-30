@@ -1,6 +1,23 @@
 import { getStaticCatalogOverrides, type LiveCatalogOverridesState } from "@/lib/live-catalog";
 import { categories, getAllCatalogProducts, type Product } from "@/lib/catalog";
 import { getSubcategoriesForCategory } from "@/lib/category-facets";
+import { matchesVietnameseSearch, normalizeVietnameseSearch } from "@/lib/text-search";
+
+const NON_BEAUTY_FALLBACK_SLUGS = new Set([
+  "thoi-trang-c2351.html",
+  "thoi-trang-nam-c2359.html",
+  "thoi-trang-nu-c2355.html",
+  "thoi-trang-tre-em-c2363.html",
+  "gia-dung-doi-song-c2440.html",
+  "phu-kien-dien-thoai-c2474.html",
+  "cap-sac-c2693.html",
+  "thiet-bi-am-thanh-c2930.html",
+  "ve-sinh-nha-cua-c2462.html",
+  "balo-tui-xach-c2749.html",
+  "san-pham-cho-be-c2497.html",
+]);
+
+const beautyFallbackCategories = categories.filter(([, slug]) => !NON_BEAUTY_FALLBACK_SLUGS.has(slug));
 
 /**
  * Data-Driven Interactive UI & Navigation Service for Nari Home.
@@ -192,7 +209,18 @@ function buildMegaMenuTree(
   defaultBrands: SuggestedBrandCard[],
   liveCatalog: LiveCatalogOverridesState
 ): MegaMenuCategoryItem[] {
+  const isPostgres = liveCatalog.source === "postgres";
   const refCats = liveCatalog.references?.categories || [];
+
+  const pickFeaturedBrands = (idx: number): SuggestedBrandCard[] => {
+    if (defaultBrands.length <= 6) return defaultBrands;
+    const offset = idx % defaultBrands.length;
+    const rotated = [
+      ...defaultBrands.slice(offset),
+      ...defaultBrands.slice(0, offset),
+    ];
+    return rotated.slice(0, 6);
+  };
 
   if (refCats.length > 0) {
     const roots = refCats.filter((c) => !c.parentId).slice(0, 16);
@@ -208,8 +236,6 @@ function buildMegaMenuTree(
         label: child.label,
         href: `/danh-muc/${child.slug}`,
       }));
-
-      const rotatedBrands = defaultBrands.slice(idx % Math.max(1, defaultBrands.length), (idx % Math.max(1, defaultBrands.length)) + 6);
 
       return {
         name: root.label,
@@ -245,12 +271,16 @@ function buildMegaMenuTree(
             ],
           },
         ],
-        featuredBrands: rotatedBrands.length > 0 ? rotatedBrands : defaultBrands.slice(0, 6),
+        featuredBrands: pickFeaturedBrands(idx),
       };
     });
   }
 
-  const rootCategories = categories.slice(0, 16);
+  if (isPostgres) {
+    return [];
+  }
+
+  const rootCategories = beautyFallbackCategories.slice(0, 16);
   return rootCategories.map(([catName, catSlug], idx) => {
     const subcats = getSubcategoriesForCategory(catSlug);
     const group1Items = subcats.slice(0, 5).map(([childName, childSlug]) => ({
@@ -262,8 +292,8 @@ function buildMegaMenuTree(
       href: `/danh-muc/${childSlug}`,
     }));
 
-    const fallbackItems = categories
-      .slice((idx * 3) % categories.length, ((idx * 3) % categories.length) + 6)
+    const fallbackItems = beautyFallbackCategories
+      .slice((idx * 3) % beautyFallbackCategories.length, ((idx * 3) % beautyFallbackCategories.length) + 6)
       .map(([n, s]) => ({ label: n, href: `/danh-muc/${s}` }));
 
     const groups: MegaMenuSubGroup[] = [
@@ -297,14 +327,12 @@ function buildMegaMenuTree(
       },
     ];
 
-    const rotatedBrands = defaultBrands.slice(idx % Math.max(1, defaultBrands.length), (idx % Math.max(1, defaultBrands.length)) + 6);
-
     return {
       name: catName,
       slug: catSlug,
       href: `/danh-muc/${catSlug}`,
       groups,
-      featuredBrands: rotatedBrands.length > 0 ? rotatedBrands : defaultBrands.slice(0, 6),
+      featuredBrands: pickFeaturedBrands(idx),
     };
   });
 }
@@ -312,6 +340,7 @@ function buildMegaMenuTree(
 export function getInteractiveUiData(
   liveCatalog: LiveCatalogOverridesState = getStaticCatalogOverrides()
 ): InteractiveUiDataset {
+  const isPostgres = liveCatalog.source === "postgres";
   const suggestedBrands = extractSuggestedBrands(liveCatalog);
   const refCats = liveCatalog.references?.categories || [];
 
@@ -324,7 +353,9 @@ export function getInteractiveUiData(
   const topBarKeywords: TopKeywordItem[] =
     refCats.length > 0
       ? refCats.slice(0, 6).map((c) => ({ label: c.label, href: `/danh-muc/${c.slug}` }))
-      : categories.slice(0, 6).map(([label, slug]) => ({ label, href: `/danh-muc/${slug}` }));
+      : isPostgres
+        ? []
+        : beautyFallbackCategories.slice(0, 6).map(([label, slug]) => ({ label, href: `/danh-muc/${slug}` }));
 
   const suggestedCategories: SuggestedCategoryCard[] =
     refCats.length > 0
@@ -334,17 +365,21 @@ export function getInteractiveUiData(
           img: "",
           imgAlt: c.label,
         }))
-      : categories.slice(0, 8).map(([label, slug]) => ({
-          label,
-          href: `/danh-muc/${slug}`,
-          img: "",
-          imgAlt: label,
-        }));
+      : isPostgres
+        ? []
+        : beautyFallbackCategories.slice(0, 8).map(([label, slug]) => ({
+            label,
+            href: `/danh-muc/${slug}`,
+            img: "",
+            imgAlt: label,
+          }));
 
   const sidebarCategoryTree: TopKeywordItem[] =
     refCats.length > 0
       ? refCats.slice(0, 12).map((c) => ({ label: c.label, href: `/danh-muc/${c.slug}` }))
-      : categories.slice(0, 12).map(([label, slug]) => ({ label, href: `/danh-muc/${slug}` }));
+      : isPostgres
+        ? []
+        : beautyFallbackCategories.slice(0, 12).map(([label, slug]) => ({ label, href: `/danh-muc/${slug}` }));
 
   const firstBanner = liveCatalog.banners?.heroSlides?.[0];
 
@@ -398,7 +433,12 @@ export function getInteractiveUiData(
       pageSizeOptions: ["Hiển thị 40", "Hiển thị 60", "Hiển thị 80"],
     },
     dealsPageUi: {
-      categoryPills: ["Tất cả", ...categories.slice(0, 8).map(([name]) => name)],
+      categoryPills:
+        refCats.length > 0
+          ? ["Tất cả", ...refCats.slice(0, 8).map((c) => c.label)]
+          : isPostgres
+            ? ["Tất cả"]
+            : ["Tất cả", ...beautyFallbackCategories.slice(0, 8).map(([name]) => name)],
     },
     productDetailPageUi: {
       ministryBadgePrefix: "Số công bố với Bộ Y Tế",
@@ -428,21 +468,21 @@ export function searchCatalogLive(
   products: Product[];
   matchedBrands: Array<{ name: string; href: string }>;
 } {
-  const q = query.trim().toLowerCase();
-  if (!q) {
+  const normalizedQuery = normalizeVietnameseSearch(query);
+  if (!normalizedQuery) {
     return { products: [], matchedBrands: [] };
   }
 
   const all = getAllCatalogProducts(liveCatalog);
-  const matched = all.filter(
-    (p) =>
-      p.name.toLowerCase().includes(q) ||
-      p.brand.toLowerCase().includes(q) ||
-      p.slug.toLowerCase().includes(q)
+  const matched = all.filter((p) =>
+    matchesVietnameseSearch(
+      `${p.name} ${p.englishName || ""} ${p.brand} ${p.slug}`,
+      normalizedQuery,
+    ),
   );
 
   const refBrands = (liveCatalog?.references?.brands || [])
-    .filter((b) => b.label.toLowerCase().includes(q))
+    .filter((b) => matchesVietnameseSearch(b.label, normalizedQuery))
     .map((b) => ({
       name: b.label,
       href: `/thuong-hieu/${b.slug}`,
@@ -455,7 +495,7 @@ export function searchCatalogLive(
 
   const mergedBrandsMap = new Map<string, { name: string; href: string }>();
   for (const b of [...refBrands, ...brandNamesFromProducts]) {
-    const key = b.name.toLowerCase();
+    const key = normalizeVietnameseSearch(b.name);
     if (!mergedBrandsMap.has(key)) mergedBrandsMap.set(key, b);
   }
 

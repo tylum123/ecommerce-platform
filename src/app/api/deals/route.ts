@@ -6,6 +6,7 @@ import {
   matchesCategory,
   type DealProduct,
 } from "@/lib/deals-bestsellers";
+import { matchesVietnameseSearch } from "@/lib/text-search";
 
 export const dynamic = "force-dynamic";
 
@@ -29,13 +30,11 @@ export async function GET(request: Request) {
       filtered = filtered.filter(deal => matchesCategory(deal.category, category.trim()));
     }
 
-    // Filter by search query
+    // Filter by search query (Vietnamese diacritic-insensitive)
     if (q.trim()) {
-      const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      filtered = filtered.filter(deal => {
-        const text = `${deal.name} ${deal.brand} ${deal.category}`.toLowerCase();
-        return terms.every(t => text.includes(t));
-      });
+      filtered = filtered.filter((deal) =>
+        matchesVietnameseSearch(`${deal.name} ${deal.brand} ${deal.category}`, q),
+      );
     }
 
     const page = pageParam ? parseInt(pageParam, 10) : 1;

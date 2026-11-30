@@ -7,6 +7,69 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
 
+    const slugsParam = searchParams.get("slugs");
+    if (slugsParam !== null) {
+      const requestedSlugs = Array.from(
+        new Set(
+          slugsParam
+            .split(",")
+            .map((slug) => slug.trim())
+            .filter(Boolean),
+        ),
+      ).slice(0, 50);
+
+      if (requestedSlugs.length === 0) {
+        return NextResponse.json({
+          ok: true,
+          data: {
+            items: [],
+            total: 0,
+            page: 1,
+            limit: 0,
+            totalPages: 1,
+            facets: {
+              categories: [],
+              brands: [],
+              priceRanges: [],
+            },
+          },
+        });
+      }
+
+      const [{ readStorefrontCatalog }, { getAllCatalogProducts }] = await Promise.all([
+        import("@/lib/server/live-catalog-store"),
+        import("@/lib/catalog"),
+      ]);
+      const live = await readStorefrontCatalog();
+      const all = getAllCatalogProducts(live);
+      const bySlug = new Map(all.map((product) => [product.slug, product]));
+      const seen = new Set<string>();
+      const items = [];
+      for (const slug of requestedSlugs) {
+        const match = bySlug.get(slug) ?? bySlug.get(`${slug}.html`);
+        if (match && !seen.has(match.slug)) {
+          seen.add(match.slug);
+          items.push(match);
+        }
+      }
+
+      return NextResponse.json({
+        ok: true,
+        data: {
+          items,
+          total: items.length,
+          page: 1,
+          limit: requestedSlugs.length,
+          totalPages: 1,
+          facets: {
+            categories: [],
+            brands: [],
+            priceRanges: [],
+          },
+        },
+      });
+    }
+
     const category = searchParams.get("category") || undefined;
     const brand = searchParams.get("brand") || undefined;
     const q = searchParams.get("q") || undefined;

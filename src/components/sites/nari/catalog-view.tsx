@@ -54,6 +54,7 @@ const ProductRichSections = dynamic(
   },
 );
 import {
+  buildDynamicPostgresFacets,
   getCategoryFacets,
   matchesDynamicFacet,
 } from "@/lib/category-facets";
@@ -77,7 +78,7 @@ const BRAND_SLUG_TO_NAME_MAP: Record<string, string> = {
 };
 
 export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?: LiveCatalogOverridesState }) {
-  const uiData = useMemo(() => getInteractiveUiData(), []);
+  const uiData = useMemo(() => getInteractiveUiData(liveCatalog), [liveCatalog]);
   const found: [string, string] = useMemo(() => {
     if (liveCatalog?.source === "postgres") {
       const category = liveCatalog.references?.categories.find(item => item.slug === slug);
@@ -99,9 +100,15 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
   const [priceRange, setPriceRange] = useState<[number, number]>([0, Infinity]);
   const [priceError, setPriceError] = useState("");
 
-  // Dynamic Nari Home facets filter (all 14 groups from scraped Nari Home facet dataset)
+  // Dynamic facets filter (PostgreSQL dynamic facets or legacy category facets)
   const [selectedFacets, setSelectedFacets] = useState<Record<string, string[]>>({});
-  const facetGroups = useMemo(() => liveCatalog?.source === "postgres" ? [] : getCategoryFacets(slug), [slug, liveCatalog]);
+  const facetGroups = useMemo(
+    () =>
+      liveCatalog?.source === "postgres"
+        ? buildDynamicPostgresFacets(all, liveCatalog)
+        : getCategoryFacets(slug, all),
+    [slug, liveCatalog, all],
+  );
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const available = useMemo(() => [...new Set(all.map((p) => p.brand))], [all]);
 
@@ -112,12 +119,12 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
       for (const opt of group.options) {
         const key = `${group.key}:::${opt.label}`;
         counts[key] = all.filter((p) =>
-          matchesDynamicFacet(p, group.key, opt.label)
+          matchesDynamicFacet(p, group.key, opt.label, liveCatalog?.products[p.slug]?.specs)
         ).length;
       }
     }
     return counts;
-  }, [facetGroups, all]);
+  }, [facetGroups, all, liveCatalog]);
 
   const handleApplyPrice = () => {
     const low = minPriceInput.trim()
@@ -174,7 +181,7 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
       for (const [groupKey, selectedOptions] of Object.entries(selectedFacets)) {
         if (selectedOptions && selectedOptions.length > 0) {
           const matchesAny = selectedOptions.some((optLabel) =>
-            matchesDynamicFacet(p, groupKey, optLabel)
+            matchesDynamicFacet(p, groupKey, optLabel, liveCatalog?.products[p.slug]?.specs)
           );
           if (!matchesAny) {
             return false;
@@ -192,7 +199,7 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
       filtered.sort((a, b) => b.sale - a.sale);
     }
     return filtered;
-  }, [all, brand, priceRange, selectedFacets, sort]);
+  }, [all, brand, priceRange, selectedFacets, sort, liveCatalog]);
 
   const visibleList = useMemo(() => list.slice(0, pageSize), [list, pageSize]);
 
@@ -206,7 +213,7 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
   if (!found) {
     return (
       <>
-        <Header />
+        <Header liveCatalog={liveCatalog} />
         <main className="wrap missing">
           <h1>Không tìm thấy danh mục</h1>
           <Link href="/">Về trang chủ</Link>
@@ -218,7 +225,7 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
 
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
       <main className="wrap">
         <div className="breadcrumbs">
           <Link href="/">Trang chủ</Link> › Danh mục › {found[0]}
@@ -823,7 +830,7 @@ export function ProductView({
   brandHref?: string;
   liveCatalog?: LiveCatalogOverridesState;
 }) {
-  const uiData = useMemo(() => getInteractiveUiData(), []);
+  const uiData = useMemo(() => getInteractiveUiData(liveCatalog), [liveCatalog]);
   const p = findCatalogProduct(slug, liveCatalog);
   const richDetail = useMemo(() => getRichProductDetail(slug, liveCatalog), [slug, liveCatalog]);
   const galleryImages = useMemo(() => {
@@ -870,7 +877,7 @@ export function ProductView({
   if (!p) {
     return (
       <>
-        <Header />
+        <Header liveCatalog={liveCatalog} />
         <main className="wrap missing">
           <h1>Không tìm thấy sản phẩm</h1>
           <Link href="/">Về trang chủ</Link>
@@ -915,7 +922,7 @@ export function ProductView({
 
   return (
     <>
-      <Header />
+      <Header liveCatalog={liveCatalog} />
 
       {/* Sticky Top Product Bar on Scroll (Scraped from 05-product-detail-scrolled.png) */}
       {showStickyBar && (

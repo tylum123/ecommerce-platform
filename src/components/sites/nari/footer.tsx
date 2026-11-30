@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { NariHomeLogo } from "@/components/sites/nari/nari-home-logo";
 import { getFooterData } from "@/lib/support-stores";
+import { BRAND_CONFIG } from "@/lib/brand-config";
 
 export function Footer() {
   const footerData = getFooterData();
@@ -94,7 +95,7 @@ export function Footer() {
           </Link>
           <div className="mt-4 text-xs text-muted-foreground space-y-1">
             <p className="flex items-center gap-1"><Clock className="w-3 h-3" /> Mua sắm: 08:00 - 22:00</p>
-            <p className="flex items-center gap-1"><Mail className="w-3 h-3" /> Email: hotro@narihome.io.vn</p>
+            <p className="flex items-center gap-1"><Mail className="w-3 h-3" /> Email: {BRAND_CONFIG.supportEmail}</p>
           </div>
         </div>
       </div>

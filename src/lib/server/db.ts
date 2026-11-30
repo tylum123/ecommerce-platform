@@ -22,6 +22,7 @@ import {
   computeProductEnglishSubtitle,
   searchCatalogLive,
 } from "@/lib/interactive-ui";
+import { matchesVietnameseSearch, normalizeVietnameseSearch } from "@/lib/text-search";
 import {
   getDemoOrderHistory,
   getDemoBookingHistory,
@@ -454,15 +455,14 @@ export async function queryProducts(params: ProductQueryParams = {}): Promise<Qu
   }
 
   if (brand && brand.trim()) {
-    const brandLower = brand.trim().toLowerCase();
-    filtered = filtered.filter((p) => p.brand.toLowerCase() === brandLower);
+    const brandNormalized = normalizeVietnameseSearch(brand);
+    filtered = filtered.filter((p) => normalizeVietnameseSearch(p.brand) === brandNormalized);
   }
 
   if (q && q.trim()) {
-    const searchTerms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     filtered = filtered.filter((p) => {
-      const targetText = `${p.name} ${p.englishName || ""} ${p.brand} ${p.category} ${p.description || ""}`.toLowerCase();
-      return searchTerms.every((term) => targetText.includes(term));
+      const targetText = `${p.name} ${p.englishName || ""} ${p.brand} ${p.category} ${p.description || ""}`;
+      return matchesVietnameseSearch(targetText, q);
     });
   }
 

@@ -104,6 +104,15 @@ export interface ErpOrderItem {
   slug: string;
 }
 
+export interface ErpOrderEvent {
+  id: string;
+  fromStatus: string | null;
+  toStatus: string;
+  actorId: string;
+  note: string;
+  createdAt: string;
+}
+
 export interface ErpOrderRecord {
   id: string;
   orderCode: string;
@@ -126,6 +135,7 @@ export interface ErpOrderRecord {
   assignedStaffName: string;
   version: number;
   notes?: string;
+  events?: ErpOrderEvent[];
 }
 
 export interface ErpDashboardKpis {

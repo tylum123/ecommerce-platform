@@ -4,6 +4,8 @@
  */
 
 import type { StoreBranchInfo, SupportTopic } from "@/lib/backend-contracts";
+import { BRAND_CONFIG } from "@/lib/brand-config";
+import { matchesVietnameseSearch } from "@/lib/text-search";
 export type { StoreBranchInfo, SupportTopic };
 
 export interface WarrantyPolicySection {
@@ -120,12 +122,8 @@ export function filterStoreBranches(
       }
     }
     if (options.query && options.query.trim()) {
-      const q = options.query.toLowerCase().trim();
-      const matchName = branch.name.toLowerCase().includes(q);
-      const matchAddress = branch.address.toLowerCase().includes(q);
-      const matchCity = branch.city.toLowerCase().includes(q);
-      const matchDistrict = branch.district.toLowerCase().includes(q);
-      if (!matchName && !matchAddress && !matchCity && !matchDistrict) {
+      const haystack = `${branch.name} ${branch.address} ${branch.city} ${branch.district}`;
+      if (!matchesVietnameseSearch(haystack, options.query)) {
         return false;
       }
     }
@@ -324,8 +322,8 @@ const supportTopics: SupportTopic[] = [
       {
         heading: "Tổng đài miễn cước",
         body: [
-          "Tư vấn mua hàng & khiếu nại: 1800 6324 (Miễn phí).",
-          "Email hỗ trợ: hotro@narihome.io.vn.",
+          `Tư vấn mua hàng & khiếu nại: ${BRAND_CONFIG.hotline} (Miễn phí).`,
+          `Email hỗ trợ: ${BRAND_CONFIG.supportEmail}.`,
         ],
       },
     ],
@@ -346,16 +344,12 @@ export function getSupportTopicBySlug(slug: string): SupportTopic | undefined {
 
 export function searchSupportTopics(query: string): SupportTopic[] {
   if (!query || !query.trim()) return supportTopics;
-  const q = query.toLowerCase().trim();
-  return supportTopics.filter(
-    (t) =>
-      t.title.toLowerCase().includes(q) ||
-      t.summary.toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q) ||
-      t.sections.some(
-        (s) => s.heading.toLowerCase().includes(q) || s.body.some((b) => b.toLowerCase().includes(q))
-      )
-  );
+  return supportTopics.filter((t) => {
+    const sectionsText = t.sections
+      .map((s) => `${s.heading} ${s.body.join(" ")}`)
+      .join(" ");
+    return matchesVietnameseSearch(`${t.title} ${t.summary} ${t.category} ${sectionsText}`, query);
+  });
 }
 
 // ----------------------------------------------------------------------
@@ -456,9 +450,9 @@ export function lookupWarrantyDraft(query: string): WarrantyLookupResult {
 export function getFooterData(): FooterData {
   return {
     hotline: {
-      shopping: "1800 6324 (Miễn phí)",
+      shopping: `${BRAND_CONFIG.hotline} (Miễn phí)`,
       hours: "08:00 - 22:00 mỗi ngày",
-      email: "hotro@narihome.io.vn",
+      email: BRAND_CONFIG.supportEmail,
     },
     benefits: [
       {
@@ -528,8 +522,8 @@ export function getFooterData(): FooterData {
     topKeywords: [
       { name: "Chăm Sóc Da Mặt", url: "/danh-muc/cham-soc-da-mat-c4.html" },
       { name: "Sữa Rửa Mặt", url: "/danh-muc/sua-rua-mat-c19.html" },
-      { name: "Nari Botanicals", url: "/thuong-hieu/nari-botanicals" },
-      { name: "Nari Lab", url: "/thuong-hieu/nari-lab" },
+      { name: "Nari Botanicals", url: "/thuong-hieu/nari-botanicals.html" },
+      { name: "Nari Lab", url: "/thuong-hieu/nari-lab.html" },
       { name: "Serum Phục Hồi", url: "/tim-kiem?q=serum" },
       { name: "Gel Rửa Mặt Dịu Nhẹ", url: "/tim-kiem?q=sua+rua+mat" },
       { name: "Nari Deals", url: "/deals-dang-dien-ra.html" },
@@ -544,4 +538,362 @@ export function getFooterData(): FooterData {
       copyright: "Bản quyền © 2016 - 2026 Nari Home.",
     },
   };
+}
+
+// ----------------------------------------------------------------------
+// Beauty Guide Articles (Cẩm nang chăm sóc da & mỹ phẩm Nari Home)
+// ----------------------------------------------------------------------
+
+export interface BeautyGuideSection {
+  heading: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
+export interface BeautyGuideArticle {
+  slug: string;
+  title: string;
+  topic: string;
+  author: string;
+  date: string;
+  readTime: string;
+  image: string;
+  summary: string;
+  sections: BeautyGuideSection[];
+  relatedCategory: {
+    name: string;
+    href: string;
+  };
+  relatedQuery?: {
+    label: string;
+    href: string;
+  };
+}
+
+export const BEAUTY_GUIDE_TOPICS = [
+  "Tất cả",
+  "Làm sạch & Cân bằng",
+  "Serum & Đặc trị",
+  "Chống nắng & Bảo vệ",
+  "Dưỡng ẩm & Phục hồi",
+] as const;
+
+export const BEAUTY_GUIDE_ARTICLES: readonly BeautyGuideArticle[] = [
+  {
+    slug: "quy-trinh-lam-sach-kep-double-cleansing",
+    title: "Quy trình làm sạch kép Double Cleansing giúp lỗ chân lông thông thoáng mỗi tối",
+    topic: "Làm sạch & Cân bằng",
+    author: "Ban Biên Tập Nari Home",
+    date: "18/11/2026",
+    readTime: "5 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Làm sạch kép kết hợp tẩy trang và sữa rửa mặt dịu nhẹ là bước nền tảng giúp loại bỏ hoàn toàn kem chống nắng, bụi mịn và dầu thừa mà vẫn giữ độ ẩm tự nhiên của làn da.",
+    sections: [
+      {
+        heading: "Vì sao một bước rửa mặt là chưa đủ vào cuối ngày?",
+        paragraphs: [
+          "Kem chống nắng bám bền, lớp trang điểm và bã nhờn oxy hóa đều có gốc dầu nên rất khó hòa tan hoàn toàn chỉ với nước hoặc sữa rửa mặt tạo bọt thông thường.",
+          "Áp dụng quy trình làm sạch kép giúp hòa tan tạp chất gốc dầu trước, sau đó làm sạch cặn bụi bẩn gốc nước mà không cần chà xát mạnh gây tổn thương hàng rào da.",
+        ],
+      },
+      {
+        heading: "2 bước thực hiện đúng chuẩn tại nhà",
+        paragraphs: [
+          "Bạn chỉ cần dành 2 phút mỗi buổi tối với thao tác nhẹ nhàng theo chuyển động tròn từ trong ra ngoài.",
+        ],
+        bullets: [
+          "Bước 1 — Tẩy trang: Dùng nước tẩy trang micellar hoặc dầu/sáp tẩy trang để hòa tan kem chống nắng và lớp makeup. Nếu dùng dầu tẩy trang, nhớ nhũ hóa kỹ với nước ấm.",
+          "Bước 2 — Sữa rửa mặt dịu nhẹ: Tạo bọt mịn trên lòng bàn tay trước khi áp lên da, massage 40–60 giây tập trung vùng chữ T rồi rửa sạch bằng nước mát.",
+          "Hoàn thiện: Thấm khô bằng khăn mềm dùng riêng và cân bằng ẩm ngay với toner trong vòng 60 giây.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Chăm Sóc Da Mặt",
+      href: "/danh-muc/cham-soc-da-mat-c4.html",
+    },
+    relatedQuery: {
+      label: "Khám phá sữa rửa mặt dịu nhẹ",
+      href: "/danh-muc/sua-rua-mat-c19.html",
+    },
+  },
+  {
+    slug: "cach-chon-sua-rua-mat-ph-can-bang",
+    title: "Cách chọn sữa rửa mặt pH 5.5 dịu nhẹ cho từng loại da: Da dầu, da khô và da nhạy cảm",
+    topic: "Làm sạch & Cân bằng",
+    author: "Chuyên Viên Tư Vấn Nari Home",
+    date: "15/11/2026",
+    readTime: "4 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Lựa chọn đúng độ pH và kết cấu sữa rửa mặt quyết định cảm giác mềm mượt sau khi rửa và giúp hạn chế tình trạng khô căng, đổ dầu bù vào giữa ngày.",
+    sections: [
+      {
+        heading: "Ý nghĩa của độ pH cân bằng 5.0 – 5.5",
+        paragraphs: [
+          "Bề mặt da khỏe mạnh có lớp màng acid tự nhiên ở mức pH khoảng 4.7 đến 5.5. Sữa rửa mặt có tính kiềm quá cao dễ lấy đi lipid bảo vệ, khiến da khô rát và nhanh tiết dầu hơn.",
+          "Công thức pH cân bằng giúp làm sạch hiệu quả nhưng vẫn giữ nguyên cảm giác ẩm mịn tự nhiên sau khi lau khô.",
+        ],
+      },
+      {
+        heading: "Gợi ý chọn kết cấu theo từng tình trạng da",
+        paragraphs: [
+          "Quan sát cảm giác da sau 15 phút rửa mặt để điều chỉnh sản phẩm phù hợp nhất với nhu cầu hiện tại.",
+        ],
+        bullets: [
+          "Da dầu & hỗn hợp thiên dầu: Ưu tiên dạng gel tạo bọt mịn chứa thành phần hỗ trợ kiểm soát bã nhờn và làm sạch lỗ chân lông.",
+          "Da khô & thiếu nước: Chọn dạng kem hoặc sữa ít bọt bổ sung Glycerin, Hyaluronic Acid hoặc Ceramide.",
+          "Da nhạy cảm: Ưu tiên bảng thành phần tối giản, không hương liệu nồng, không cồn khô và có thành phần làm dịu như Panthenol (B5) hoặc chiết xuất rau má.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Sữa Rửa Mặt Chính Hãng",
+      href: "/danh-muc/sua-rua-mat-c19.html",
+    },
+    relatedQuery: {
+      label: "Tìm kiếm gel rửa mặt dịu nhẹ",
+      href: "/tim-kiem?q=sua+rua+mat",
+    },
+  },
+  {
+    slug: "huong-dan-dung-vitamin-c-sang-da",
+    title: "Hướng dẫn kết hợp Serum Vitamin C buổi sáng để dưỡng sáng đều màu và tăng hiệu quả bảo vệ da",
+    topic: "Serum & Đặc trị",
+    author: "Ban Biên Tập Nari Home",
+    date: "12/11/2026",
+    readTime: "5 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Vitamin C là hoạt chất chống oxy hóa kinh điển giúp cải thiện làn da xỉn màu, mờ thâm và hỗ trợ kem chống nắng bảo vệ da trước tác nhân môi trường.",
+    sections: [
+      {
+        heading: "Chọn nồng độ và dẫn xuất Vitamin C phù hợp",
+        paragraphs: [
+          "Nếu bạn mới bắt đầu làm quen với Vitamin C, nồng độ 5% – 10% hoặc các dẫn xuất ổn định như SAP, MAP, Ethyl Ascorbic Acid sẽ giúp da thích nghi êm ái hơn.",
+          "Với làn da đã quen dùng hoạt chất, L-Ascorbic Acid nồng độ 10% – 15% kết hợp Vitamin E và Ferulic Acid mang lại hiệu quả cải thiện độ rạng rỡ rõ rệt.",
+        ],
+      },
+      {
+        heading: "Thứ tự sử dụng và cách bảo quản serum",
+        paragraphs: [
+          "Thoa 2 – 3 giọt serum Vitamin C trên nền da sạch sau bước toner, vỗ nhẹ để thấm đều rồi tiếp tục kem dưỡng mỏng và kem chống nắng phổ rộng.",
+        ],
+        bullets: [
+          "Đậy kín nắp ngay sau khi lấy tinh chất để hạn chế tiếp xúc không khí.",
+          "Bảo quản nơi khô mát, tránh ánh nắng trực tiếp hoặc đặt trong ngăn mát tủ lạnh chuyên dụng cho mỹ phẩm.",
+          "Ngưng sử dụng nếu dung dịch chuyển sang màu nâu sẫm và có mùi lạ do oxy hóa.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Chăm Sóc Da Mặt",
+      href: "/danh-muc/cham-soc-da-mat-c4.html",
+    },
+    relatedQuery: {
+      label: "Tìm kiếm Serum Vitamin C",
+      href: "/tim-kiem?q=serum",
+    },
+  },
+  {
+    slug: "niacinamide-va-b5-phuc-hoi-da",
+    title: "Bộ đôi Niacinamide và Vitamin B5: Bí quyết củng cố hàng rào bảo vệ và làm dịu làn da nhạy cảm",
+    topic: "Serum & Đặc trị",
+    author: "Chuyên Viên Tư Vấn Nari Home",
+    date: "09/11/2026",
+    readTime: "5 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Khi làn da căng rát do thay đổi thời tiết hoặc dùng hoạt chất mạnh, bộ đôi Niacinamide nồng độ vừa phải và Panthenol (B5) giúp cân bằng ẩm và phục hồi bề mặt êm ái.",
+    sections: [
+      {
+        heading: "Cơ chế phối hợp ăn ý của Niacinamide và B5",
+        paragraphs: [
+          "Niacinamide (Vitamin B3) hỗ trợ thúc đẩy tổng hợp Ceramide nội sinh, giúp bề mặt da săn chắc, điều tiết bã nhờn và đều màu hơn.",
+          "Panthenol (Pro-Vitamin B5) đóng vai trò hút ẩm và làm dịu cảm giác châm chích, mang lại cảm giác mềm mịn tức thì khi da đang nhạy cảm.",
+        ],
+      },
+      {
+        heading: "Mẹo kết hợp trong chu trình sáng – tối",
+        paragraphs: [
+          "Hai hoạt chất này có tính tương thích rất cao và phù hợp với hầu hết mọi loại da.",
+        ],
+        bullets: [
+          "Chọn Niacinamide 4% – 5% nếu da dễ nhạy cảm; tránh vội dùng nồng độ quá cao ngay từ đầu.",
+          "Thoa serum B5 trên nền da còn hơi ẩm sau toner để tối ưu khả năng giữ nước.",
+          "Khóa ẩm bằng kem dưỡng chứa Ceramide hoặc Squalane vào buổi tối để duy trì độ mềm mượt đến sáng hôm sau.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Chăm Sóc Da Mặt",
+      href: "/danh-muc/cham-soc-da-mat-c4.html",
+    },
+    relatedQuery: {
+      label: "Xem sản phẩm phục hồi da",
+      href: "/tim-kiem?q=phuc+hoi",
+    },
+  },
+  {
+    slug: "chon-kem-chong-nang-pho-rong-spf50",
+    title: "Hiểu đúng về chỉ số SPF, PA và cách thoa lại kem chống nắng phổ rộng suốt ngày dài",
+    topic: "Chống nắng & Bảo vệ",
+    author: "Ban Biên Tập Nari Home",
+    date: "06/11/2026",
+    readTime: "6 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Chống nắng đầy đủ là bước quan trọng nhất để giữ gìn làn da tươi trẻ, ngăn sạm nám và bảo toàn thành quả của toàn bộ chu trình dưỡng da mỗi ngày.",
+    sections: [
+      {
+        heading: "Phân biệt chỉ số SPF và PA trên bao bì",
+        paragraphs: [
+          "SPF phản ánh khả năng bảo vệ da trước tia UVB (tác nhân gây bỏng rát và sạm da), trong khi chỉ số PA (từ PA+ đến PA++++) hoặc ký hiệu Broad Spectrum thể hiện mức độ bảo vệ trước tia UVA gây lão hóa sớm.",
+          "Với khí hậu nhiệt đới nhiều nắng tại Việt Nam, kem chống nắng SPF 50+ và PA++++ là lựa chọn lý tưởng cho sinh hoạt hằng ngày.",
+        ],
+      },
+      {
+        heading: "Lượng dùng chuẩn và mẹo thoa lại gọn nhẹ",
+        paragraphs: [
+          "Thoa thiếu lượng khiến chỉ số bảo vệ thực tế giảm đi đáng kể so với công bố trên bao bì.",
+        ],
+        bullets: [
+          "Lượng khuyến nghị cho toàn mặt khoảng 2 đốt ngón tay (tương đương 1/4 muỗng cà phê), chia thành 2 lớp mỏng để thấm đều không vón.",
+          "Thoa trước khi ra ngoài 15 – 20 phút và đừng quên vùng cổ, gáy và vành tai.",
+          "Khi hoạt động ngoài trời hoặc ra nhiều mồ hôi, thấm nhẹ dầu thừa bằng giấy thấm dầu và thoa lại sau mỗi 2 – 3 giờ.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Chăm Sóc Da Mặt",
+      href: "/danh-muc/cham-soc-da-mat-c4.html",
+    },
+    relatedQuery: {
+      label: "Tìm kem chống nắng chính hãng",
+      href: "/tim-kiem?q=chong+nang",
+    },
+  },
+  {
+    slug: "chong-nang-cho-da-dau-mun-khong-bi-tach",
+    title: "Tiêu chí chọn kem chống nắng kiềm dầu mỏng nhẹ cho da dầu mụn không gây bít tắc",
+    topic: "Chống nắng & Bảo vệ",
+    author: "Chuyên Viên Tư Vấn Nari Home",
+    date: "03/11/2026",
+    readTime: "4 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Làn da dầu mụn vẫn rất cần bảo vệ trước tia UV mỗi ngày. Chọn đúng kết cấu sữa lỏng hoặc gel khô thoáng giúp da nhẹ tênh suốt 8 giờ làm việc.",
+    sections: [
+      {
+        heading: "Nhận diện kết cấu thân thiện với da dầu",
+        paragraphs: [
+          "Các dòng kem chống nắng dạng sữa (fluid), gel-cream hoặc công thức ghi chú Oil-Free / Non-Comedogenic giúp hạn chế cảm giác nhờn dính và giảm nguy cơ bít tắc lỗ chân lông.",
+          "Lớp finish ráo mịn tự nhiên còn giúp bạn dễ dàng dặm thêm phấn phủ kiềm dầu mà không bị trượt nền.",
+        ],
+      },
+      {
+        heading: "Lưu ý làm sạch cuối ngày",
+        paragraphs: [
+          "Dù chỉ thoa kem chống nắng không trang điểm, bạn vẫn nên tẩy trang kỹ mỗi tối trước khi dùng sữa rửa mặt để đảm bảo lỗ chân lông luôn thông thoáng.",
+        ],
+        bullets: [
+          "Tránh chồng quá nhiều lớp dưỡng dày trước kem chống nắng vào buổi sáng.",
+          "Ưu tiên sản phẩm có bổ sung thành phần kiểm soát dầu nhẹ như Silica hoặc Niacinamide.",
+          "Thử trước một lượng nhỏ ở vùng quai hàm khi chuyển sang dòng chống nắng mới.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Chăm Sóc Da Mặt",
+      href: "/danh-muc/cham-soc-da-mat-c4.html",
+    },
+    relatedQuery: {
+      label: "Xem ưu đãi Flash Deal hôm nay",
+      href: "/deals-dang-dien-ra.html",
+    },
+  },
+  {
+    slug: "khoa-am-da-tang-voi-hyaluronic-acid",
+    title: "Phương pháp cấp ẩm đa tầng với Hyaluronic Acid và Ceramide giúp da căng mịn mùa hanh khô",
+    topic: "Dưỡng ẩm & Phục hồi",
+    author: "Ban Biên Tập Nari Home",
+    date: "30/10/2026",
+    readTime: "5 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Cấp nước và khóa ẩm là hai mảnh ghép bổ trợ cho nhau: Hyaluronic Acid hút giữ độ ẩm còn Ceramide củng cố lớp màng lipid ngăn thất thoát nước qua biểu bì.",
+    sections: [
+      {
+        heading: "Hiểu đúng nguyên lý cấp nước — khóa ẩm",
+        paragraphs: [
+          "Hyaluronic Acid (HA) đa phân tử có thể ngậm lượng nước gấp nhiều lần trọng lượng của chính nó, giúp bề mặt da trông căng mọng và mềm mại hơn.",
+          "Tuy nhiên, trong môi trường điều hòa khô lạnh, bạn luôn cần một lớp kem dưỡng chứa Ceramide hoặc Glycerin phía trên để giữ lượng ẩm đó ổn định suốt nhiều giờ.",
+        ],
+      },
+      {
+        heading: "3 bước dưỡng ẩm tối ưu buổi tối",
+        paragraphs: [
+          "Thực hiện ngay khi da còn ẩm nhẹ sau bước làm sạch để tăng hiệu quả thẩm thấu.",
+        ],
+        bullets: [
+          "Bước 1: Vỗ 1 – 2 lớp toner cấp ẩm không cồn để làm mềm lớp sừng.",
+          "Bước 2: Thoa serum Hyaluronic Acid lên nền da ẩm và ấn nhẹ bằng lòng bàn tay.",
+          "Bước 3: Khóa ẩm với lượng kem dưỡng vừa đủ (cỡ hạt đậu) cho toàn mặt và cổ.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Chăm Sóc Da Mặt",
+      href: "/danh-muc/cham-soc-da-mat-c4.html",
+    },
+    relatedQuery: {
+      label: "Tìm kiếm sản phẩm dưỡng ẩm",
+      href: "/tim-kiem?q=duong+am",
+    },
+  },
+  {
+    slug: "xay-dung-chu-trinh-skincare-toi-gian",
+    title: "Xây dựng chu trình chăm sóc da tối giản 4 bước cho người bận rộn nhưng vẫn hiệu quả",
+    topic: "Dưỡng ẩm & Phục hồi",
+    author: "Chuyên Viên Tư Vấn Nari Home",
+    date: "26/10/2026",
+    readTime: "4 phút đọc",
+    image: "/nari-home-banner.jpg",
+    summary:
+      "Không cần hàng chục bước cầu kỳ, duy trì đều đặn 4 bước cốt lõi Làm sạch — Cân bằng — Dưỡng ẩm — Chống nắng với sản phẩm chính hãng là chìa khóa cho làn da khỏe đẹp bền vững.",
+    sections: [
+      {
+        heading: "Triết lý chăm sóc da tối giản (Skinimalism)",
+        paragraphs: [
+          "Sử dụng quá nhiều sản phẩm cùng lúc không chỉ tốn thời gian mà còn dễ khiến da quá tải và khó nhận biết thành phần nào đang thực sự phù hợp.",
+          "Chu trình tinh gọn giúp bạn dễ duy trì mỗi ngày, tối ưu chi phí và tập trung đầu tư vào những sản phẩm chất lượng cao.",
+        ],
+      },
+      {
+        heading: "Lịch trình sáng và tối trong 5 phút",
+        paragraphs: [
+          "Duy trì đều đặn ít nhất 4 tuần trước khi bổ sung thêm các bước tinh chất chuyên sâu.",
+        ],
+        bullets: [
+          "Buổi sáng: Sữa rửa mặt dịu nhẹ → Toner/Serum cấp ẩm mỏng → Kem chống nắng phổ rộng SPF 50+.",
+          "Buổi tối: Tẩy trang → Sữa rửa mặt pH cân bằng → Kem dưỡng ẩm phục hồi.",
+          "Cuối tuần: Bổ sung 1 lần mặt nạ cấp ẩm hoặc tẩy tế bào chết dịu nhẹ tùy tình trạng da.",
+        ],
+      },
+    ],
+    relatedCategory: {
+      name: "Sản Phẩm Bán Chạy Nari Home",
+      href: "/san-pham-ban-chay.html",
+    },
+    relatedQuery: {
+      label: "Xem tất cả sản phẩm chính hãng",
+      href: "/tim-kiem",
+    },
+  },
+];
+
+export function getBeautyGuideBySlug(slug: string): BeautyGuideArticle | undefined {
+  const clean = slug.replace(/\.html$/i, "").trim().toLowerCase();
+  return BEAUTY_GUIDE_ARTICLES.find((article) => article.slug.toLowerCase() === clean);
 }

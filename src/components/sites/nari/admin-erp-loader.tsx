@@ -17,8 +17,10 @@ const AdminErpView = dynamic(
 
 export function AdminErpLoader({
   initialSession,
+  permissions,
 }: {
   initialSession?: AuthSessionUser;
+  permissions?: string[];
 }) {
-  return <AdminErpView initialSession={initialSession} />;
+  return <AdminErpView initialSession={initialSession} permissions={permissions} />;
 }

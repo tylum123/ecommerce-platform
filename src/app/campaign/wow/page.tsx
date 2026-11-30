@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { CampaignWowView } from "@/components/sites/nari/campaign-wow-view";
 import { getCampaignWowData } from "@/lib/campaigns-location";
-import { getCampaignProducts } from "@/lib/campaign-catalog";
+import { getCampaignProducts, selectPromotionalMemberSlugs } from "@/lib/campaign-catalog";
 import { readStorefrontCatalog } from "@/lib/server/live-catalog-store";
 
 export const dynamic = "force-dynamic";
@@ -21,5 +21,12 @@ export const metadata: Metadata = {
 export default async function CampaignWowPage() {
   const campaignData = getCampaignWowData();
   const catalog = await readStorefrontCatalog();
-  return <CampaignWowView campaignData={campaignData} products={getCampaignProducts(catalog)} />;
+  const memberSlugs = selectPromotionalMemberSlugs(catalog);
+  return (
+    <CampaignWowView
+      campaignData={campaignData}
+      products={getCampaignProducts(catalog, memberSlugs)}
+      liveCatalog={catalog}
+    />
+  );
 }

@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
   }
 
   const [
-    { authorizeBusinessRequest },
+    { authorizeBusinessRequest, hasPermission },
     { getPostgresDatabase },
     { sessionResponse },
     { getPostgresAdminDashboardKpis, listPostgresAdminOrders },
@@ -41,7 +41,14 @@ export async function GET(request: NextRequest) {
     const db = getPostgresDatabase();
     const [orders, kpis] = await Promise.all([
       listPostgresAdminOrders(db, { search, status, branchId, scopedBranchId }),
-      includeKpis ? getPostgresAdminDashboardKpis(db, scopedBranchId) : Promise.resolve(undefined),
+      includeKpis
+        ? getPostgresAdminDashboardKpis(db, {
+            scopedBranchId,
+            canReadUsers: hasPermission(access.user, "users:read"),
+            canReadStaff: hasPermission(access.user, "staff:read"),
+            canReadInventory: hasPermission(access.user, "inventory:read"),
+          })
+        : Promise.resolve(undefined),
     ]);
 
     return sessionResponse(access.template, { ok: true, success: true, orders, kpis, total: orders.length });

@@ -26,6 +26,7 @@ import { readLocation, formatLocationShort } from "@/lib/campaigns-location";
 import { AUTH_CHANGE_EVENT } from "@/lib/auth";
 import { CLOSED_SESSION_CAPABILITIES, fetchSessionCapabilities } from "@/lib/session-capabilities";
 import { getInteractiveUiData } from "@/lib/interactive-ui";
+import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 
 const AccountDialog = dynamic(
   () => import("@/components/sites/nari/account-dialog").then((m) => m.AccountDialog),
@@ -51,8 +52,8 @@ const StorefrontCartDrawer = dynamic(
   { ssr: false },
 );
 
-export function Header() {
-  const uiData = useMemo(() => getInteractiveUiData(), []);
+export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesState } = {}) {
+  const uiData = useMemo(() => getInteractiveUiData(liveCatalog), [liveCatalog]);
   const [menu, setMenu] = useState(false);
   const [activeCatSlug, setActiveCatSlug] = useState<string>(
     uiData.megaMenu[0]?.slug || "cham-soc-da-mat-c4.html"
@@ -751,7 +752,7 @@ export function Header() {
           <Link href="/thuong-hieu">THƯƠNG HIỆU</Link>
           <Link href="/hang-moi-ve.html?sort=position">HÀNG MỚI VỀ</Link>
           <Link href="/san-pham-ban-chay.html?sort=topsale">BÁN CHẠY</Link>
-          <Link href="/danh-muc/cham-soc-da-mat-c4.html">CHĂM SÓC DA</Link>
+          <Link href={uiData.megaMenu[0]?.href || "/danh-muc/cham-soc-da-mat-c4.html"}>CHĂM SÓC DA</Link>
           <div
             style={{
               marginLeft: "auto",
@@ -770,7 +771,7 @@ export function Header() {
               href="/cam-nang.html"
               style={{ fontWeight: 500, fontSize: 12 }}
             >
-              Tải ứng dụng
+              Cẩm nang làm đẹp
             </Link>
             <button
               className="location"
@@ -983,7 +984,7 @@ export function Header() {
                       }}
                     >
                       <Flame size={15} />
-                      Cam kết 100% Chính Hãng — Giao nhanh NariNow 2H tại 186 chi nhánh toàn quốc
+                      Cam kết 100% Chính Hãng — Giao nhanh NariNow 2H tại Hệ thống cửa hàng Nari Home
                     </span>
                     <Link
                       href="/deals-dang-dien-ra.html"

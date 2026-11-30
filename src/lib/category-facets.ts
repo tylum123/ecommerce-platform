@@ -1,5 +1,7 @@
 import type { FacetGroup, FacetOption } from "@/lib/backend-contracts";
 import { categories, type Product } from "@/lib/catalog";
+import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
+import { normalizeVietnameseSearch } from "@/lib/text-search";
 
 const facetPriority: Record<string, number> = {
   filter_brand: 1,
@@ -33,11 +35,124 @@ const originBrandsMap: Record<string, string[]> = {
 };
 
 function normalizeText(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d");
+  return normalizeVietnameseSearch(text);
+}
+
+export type PostgresFacetProduct = Product & {
+  specs?: ReadonlyArray<{ label: string; value: string }>;
+};
+
+const SKIPPED_SPEC_LABELS = new Set([
+  "thuong hieu",
+  "sku",
+  "ma san pham",
+  "ma san pham (sku)",
+  "danh muc",
+]);
+
+function slugifySpecKey(label: string): string {
+  return normalizeText(label)
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/**
+ * Generates dynamic storefront facets exclusively from authoritative PostgreSQL products
+ * (Brand, Price range, and real attribute groups derived from product specs when present).
+ */
+export function buildDynamicPostgresFacets(
+  products: readonly PostgresFacetProduct[],
+  liveCatalog?: LiveCatalogOverridesState,
+): FacetGroup[] {
+  if (!products || products.length === 0) return [];
+
+  const brandCounts = new Map<string, number>();
+  let priceUnder100 = 0;
+  let price100to300 = 0;
+  let price300to500 = 0;
+  let priceAbove500 = 0;
+
+  const specGroups = new Map<
+    string,
+    { label: string; valueCounts: Map<string, number> }
+  >();
+
+  for (const item of products) {
+    const brandName = item.brand?.trim();
+    if (brandName) {
+      brandCounts.set(brandName, (brandCounts.get(brandName) || 0) + 1);
+    }
+
+    if (item.price < 100000) priceUnder100++;
+    else if (item.price <= 300000) price100to300++;
+    else if (item.price <= 500000) price300to500++;
+    else priceAbove500++;
+
+    const specs = item.specs ?? liveCatalog?.products[item.slug]?.specs ?? [];
+    if (specs.length > 0) {
+      const seenPerProduct = new Set<string>();
+      for (const spec of specs) {
+        const rawLabel = spec.label?.trim();
+        const rawValue = spec.value?.trim();
+        if (!rawLabel || !rawValue || rawValue === "—" || rawValue.length > 60) {
+          continue;
+        }
+        const normLabel = normalizeText(rawLabel);
+        if (!normLabel || SKIPPED_SPEC_LABELS.has(normLabel)) {
+          continue;
+        }
+        const specSlug = slugifySpecKey(rawLabel);
+        if (!specSlug) continue;
+        const dedupKey = `${specSlug}:::${normalizeText(rawValue)}`;
+        if (seenPerProduct.has(dedupKey)) continue;
+        seenPerProduct.add(dedupKey);
+
+        let entry = specGroups.get(specSlug);
+        if (!entry) {
+          entry = { label: rawLabel, valueCounts: new Map<string, number>() };
+          specGroups.set(specSlug, entry);
+        }
+        entry.valueCounts.set(rawValue, (entry.valueCounts.get(rawValue) || 0) + 1);
+      }
+    }
+  }
+
+  const groups: FacetGroup[] = [];
+
+  if (brandCounts.size > 0) {
+    const options: FacetOption[] = Array.from(brandCounts.entries())
+      .map(([name, count]) => ({ label: name, value: name, count }))
+      .sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.label.localeCompare(b.label, "vi"));
+    groups.push({ key: "filter_brand", name: "Thương hiệu", options });
+  }
+
+  const priceOptions: FacetOption[] = [
+    { label: "Dưới 100.000 ₫", value: "0-100000", count: priceUnder100 },
+    { label: "100.000 ₫ - 300.000 ₫", value: "100000-300000", count: price100to300 },
+    { label: "300.000 ₫ - 500.000 ₫", value: "300000-500000", count: price300to500 },
+    { label: "Trên 500.000 ₫", value: "500000-max", count: priceAbove500 },
+  ].filter((opt) => (opt.count ?? 0) > 0);
+
+  if (priceOptions.length > 0) {
+    groups.push({ key: "filter_price", name: "Khoảng giá", options: priceOptions });
+  }
+
+  const dynamicSpecFacets: FacetGroup[] = Array.from(specGroups.entries())
+    .map(([specSlug, data]) => {
+      const options: FacetOption[] = Array.from(data.valueCounts.entries())
+        .map(([val, count]) => ({ label: val, value: val, count }))
+        .sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.label.localeCompare(b.label, "vi"));
+      return {
+        key: `filter_spec_${specSlug}`,
+        name: data.label,
+        options,
+      };
+    })
+    .filter((g) => g.options.length > 0)
+    .slice(0, 6);
+
+  groups.push(...dynamicSpecFacets);
+  return groups;
 }
 
 /**
@@ -178,15 +293,26 @@ export function getSubcategoriesForCategory(slug: string): Array<readonly [strin
  * Deterministically tests whether a product matches a given dynamic facet.
  */
 export function matchesDynamicFacet(
-  product: Product,
+  product: PostgresFacetProduct,
   facetCode: string,
-  optionLabel: string
+  optionLabel: string,
+  specs?: ReadonlyArray<{ label: string; value: string }>,
 ): boolean {
   const optNormalized = normalizeText(optionLabel.trim());
   const nameNormalized = normalizeText(product.name);
   const brandNormalized = normalizeText(product.brand);
   const descNormalized = normalizeText(product.description || "");
   const fullText = `${nameNormalized} ${brandNormalized} ${descNormalized}`;
+
+  if (facetCode.startsWith("filter_spec_")) {
+    const targetSpecKey = facetCode.slice("filter_spec_".length);
+    const productSpecs = specs ?? product.specs ?? [];
+    return productSpecs.some(
+      (row) =>
+        slugifySpecKey(row.label) === targetSpecKey &&
+        normalizeText(row.value) === optNormalized,
+    );
+  }
 
   if (facetCode === "filter_brand") {
     return brandNormalized === optNormalized;
@@ -380,7 +506,7 @@ export function matchesDynamicFacet(
   if (facetCode === "filter_nari_ingredient") {
     if (optNormalized.includes("rau ma")) return fullText.includes("rau ma") || fullText.includes("centella");
     if (optNormalized.includes("bha") || optNormalized.includes("salicylic")) return fullText.includes("bha") || fullText.includes("salicylic");
-    if (optNormalized.includes("hyaluronic") || optNormalized.includes("ha")) return fullText.includes("hyaluronic") || fullText.includes("ha") || fullText.includes("hada labo");
+    if (/\bha\b|hyaluronic/i.test(optNormalized)) return /\bha\b|hyaluronic/i.test(fullText) || fullText.includes("hada labo");
     if (optNormalized.includes("niacinamide")) return fullText.includes("niacinamide");
     if (optNormalized.includes("b5") || optNormalized.includes("panthenol")) return fullText.includes("b5") || fullText.includes("panthenol");
     if (optNormalized.includes("vitamin c")) return fullText.includes("vitamin c");
