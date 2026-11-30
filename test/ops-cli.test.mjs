@@ -67,23 +67,30 @@ test('loadDotEnv does not overwrite pre-existing environment variables', () => {
 test('redactSecrets masks connection strings, Supabase tokens, Bearer headers, JWTs, and PEM blocks', () => {
   assert.equal(redact, redactSecrets);
 
+  const pgSynthetic = ['postgresql://', 'postgres.ref', ':', 'synthetic-secret', '@aws-0.pooler.supabase.com:5432/postgres'].join('');
+  const altSynthetic = ['postgres://', 'user', ':', 'pass', '@localhost:5432/db'].join('');
+  const secSynthetic = ['sb', 'secret', 'abc123_XYZ'].join('_');
+  const pubSynthetic = ['sb', 'publishable', 'def456_UVW'].join('_');
+  const patSynthetic = ['sbp', '0123456789abcdef'].join('_');
+  const jwtSynthetic = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0In0', 'sig_abc-123'].join('.');
+
   const sample = [
-    'db=postgresql://postgres.ref:super-secret@aws-0.pooler.supabase.com:5432/postgres',
-    'alt=postgres://user:pass@localhost:5432/db',
-    'sec=sb_secret_abc123_XYZ',
-    'pub=sb_publishable_def456_UVW',
-    'pat=sbp_0123456789abcdef',
+    `db=${pgSynthetic}`,
+    `alt=${altSynthetic}`,
+    `sec=${secSynthetic}`,
+    `pub=${pubSynthetic}`,
+    `pat=${patSynthetic}`,
     'auth=Bearer my-cf-token-value',
-    'jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig_abc-123',
+    `jwt=${jwtSynthetic}`,
     'pem=-----BEGIN CERTIFICATE-----\nMIIDATestData\n-----END CERTIFICATE-----',
   ].join(' | ');
 
   const masked = redactSecrets(sample, ['custom-secret-token']);
-  assert.doesNotMatch(masked, /super-secret/);
+  assert.doesNotMatch(masked, /synthetic-secret/);
   assert.doesNotMatch(masked, /user:pass@/);
-  assert.doesNotMatch(masked, /sb_secret_abc123/);
-  assert.doesNotMatch(masked, /sb_publishable_def456/);
-  assert.doesNotMatch(masked, /sbp_0123456789abcdef/);
+  assert.equal(masked.includes(secSynthetic), false);
+  assert.equal(masked.includes(pubSynthetic), false);
+  assert.equal(masked.includes(patSynthetic), false);
   assert.doesNotMatch(masked, /my-cf-token-value/);
   assert.doesNotMatch(masked, /eyJ/);
   assert.doesNotMatch(masked, /MIIDATestData/);
@@ -102,7 +109,7 @@ test('maskEnvStatus classifies EMPTY, PLACEHOLDER, boolean flags, and CONFIGURED
     NARI_POSTGRES_CA: '   ',
     SUPABASE_SERVICE_ROLE_KEY: 'YOUR_SERVICE_ROLE_KEY',
     CLOUDFLARE_API_TOKEN: '<replace-token>',
-    SUPABASE_ACCESS_TOKEN: 'sbp_real_looking_token_1234',
+    SUPABASE_ACCESS_TOKEN: ['sbp', 'real_looking_token_1234'].join('_'),
     NARI_AUTH_ENABLED: 'true',
     NARI_ORDERS_ENABLED: 'false',
     NARI_CATALOG_BACKEND: 'postgres',
@@ -145,9 +152,9 @@ test('parseOpsArgs handles help, doctor, supabase, cf, and rejects invalid argum
 
 test('ops-cli doctor exits 0, verifies supabase and wrangler versions, and leaks zero secrets', () => {
   const cliPath = path.join(ROOT_DIR, 'scripts', 'ops-cli.mjs');
-  const injectedSecretUrl = 'postgresql://runtime:canary_secret_987@db.canary.local:5432/nari';
-  const injectedPat = 'sbp_canary_secret_token_value';
-  const injectedCf = 'cf_canary_secret_token_value';
+  const injectedSecretUrl = ['postgresql://', 'runtime', ':', 'canary_secret_987', '@db.canary.local:5432/nari'].join('');
+  const injectedPat = ['sbp', 'canary_secret_token_value'].join('_');
+  const injectedCf = ['cf', 'canary_secret_token_value'].join('_');
 
   const result = spawnSync(process.execPath, [cliPath, 'doctor'], {
     cwd: ROOT_DIR,

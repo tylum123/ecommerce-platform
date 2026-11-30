@@ -12,8 +12,8 @@ services:
     environment:
       - NODE_ENV=production
       - NEXT_TELEMETRY_DISABLED=1
-      - DATABASE_URL=postgresql://hasaki:hasaki_secret_2026@postgres:5432/hasaki_db?schema=public
-      - SESSION_SECRET=hasaki_super_secure_session_secret_change_in_production_2026
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-nari}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-nari_db}?schema=public
+      - SESSION_SECRET=${SESSION_SECRET:?Set SESSION_SECRET in .env}
     env_file:
       - path: .env.local
         required: false
@@ -41,8 +41,8 @@ services:
     environment:
       - NODE_ENV=development
       - NEXT_TELEMETRY_DISABLED=1
-      - DATABASE_URL=postgresql://hasaki:hasaki_secret_2026@postgres:5432/hasaki_db?schema=public
-      - SESSION_SECRET=hasaki_super_secure_session_secret_change_in_production_2026
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-nari}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-nari_db}?schema=public
+      - SESSION_SECRET=${SESSION_SECRET:?Set SESSION_SECRET in .env}
     env_file:
       - path: .env.local
         required: false
@@ -69,9 +69,9 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_USER: hasaki
-      POSTGRES_PASSWORD: hasaki_secret_2026
-      POSTGRES_DB: hasaki_db
+      POSTGRES_USER: ${POSTGRES_USER:-nari}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-nari_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./src/lib/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql

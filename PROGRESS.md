@@ -1,5 +1,11 @@
 # Tiến độ dự án E-Commerce Platform (Nari Home) & Quản Trị Doanh Nghiệp
 
+## Checkpoint 30/11/2026 (Khắc phục Rò rỉ Bảo mật, Kiểm toán CodeGraph 4 Subagent & Lộ trình BA)
+
+- **Bảo mật & Git Forensics:** Quét toàn bộ 874 Git blobs xác nhận **0 secret production live** từ `.env` hoặc `temp/nari-admin-access.json` bị lọt vào Git. Đã gỡ sạch cặp email/password demo, `DEMO_AUTH_ACCOUNTS` (`src/lib/auth.ts`), hardcoded DB/session secret (`docker-compose.yml`), literal token fixture (`test/ops-cli.test.mjs`) và Admin PII/ID trong docs (`git grep` = 0 match).
+- **Kiểm toán Luồng Nghiệp vụ & QA (4 subagent song song):** Lập ma trận đầy đủ các luồng dang dở Storefront/Checkout/Portal/Admin ERP/DB, chỉ rõ các lỗi P0 (kẹt `reserved_stock` khi `delivered`/`returned`, mismatch `inventory_movements`, thanh toán `"online"` treo, `Campaign`/`Tag` trả 0 SP, `verify-staff-workspaces.mjs` fail, 11 test PGlite bị skip) và xây dựng lộ trình phát triển BA P0–P3.
+- **Kiểm chứng:** `node --test test/*.mjs test/*.cjs` (**93 pass, 0 fail, 11 skipped**), `npm run typecheck` (`0` lỗi), `npm run lint` (`0` lỗi).
+
 ## Checkpoint 27/11/2026 (Wave 1–3 Pure E-Commerce, Drop `nari_clinic`, SEO/Icons & Auth UI Live) — Deploy `17eef233` lên `https://narihome.io.vn`
 
 - **Wave 1 & 1B (Pure E-Commerce):** Xóa hoàn toàn schema `nari_clinic` trên Supabase Cloud (`202611270001_drop_clinic_schema.sql`, `db:verify` PASS `38` RLS policies), tách `postgres-branch-service.ts` giữ nguyên hệ thống cửa hàng/thanh toán, xóa 14 thư mục/file Clinic & Booking.
@@ -65,7 +71,7 @@
   - `npx wrangler deploy` **PASS** (`Total Upload: 10200.13 KiB / gzip: 2114.25 KiB`, `Worker Startup Time: 210 ms`, Version ID `f498b0c4-f468-4005-80b6-3d3dbad8361b`), kèm `8` secrets qua `wrangler secret bulk` (`NARI_POSTGRES_CA`, `NARI_POSTGRES_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `VIETQR_ACCOUNT_NAME`, `VIETQR_ACCOUNT_NO`, `VIETQR_BANK_ID`, `VIETQR_TEMPLATE`).
 - **Kiểm chứng:**
   - `node --test test/*.mjs test/*.cjs`: **`77` passed, `0` failed** (`10` PGlite integration tests skipped khi `NARI_TEST_PGLITE_PATH` unset, khớp CI).
-  - `npm run lint` (`0` errors, `0` warnings), `npx next typegen` + `npm run typecheck` (`0` errors), `npm run ops:doctor -- --live` **PASS** (`Supabase DB: OK`, `wave3Applied: true`, `runtimePolicies: 44`, `Cloudflare Wrangler: OK` `tylum123@gmail.com`).
+  - `npm run lint` (`0` errors, `0` warnings), `npx next typegen` + `npm run typecheck` (`0` errors), `npm run ops:doctor -- --live` **PASS** (`Supabase DB: OK`, `wave3Applied: true`, `runtimePolicies: 44`, `Cloudflare Wrangler: OK` `[REDACTED_ADMIN_EMAIL]`).
   - Live HTTPS Probes (`https://nari-home.tylum123.workers.dev`): `GET /` `200` (`42090` bytes), `GET /api/products` (2 sequential + 2 concurrent `Promise.all`) đều `200`, `GET /api/stores` (2 sequential) đều `200` (`"source":"postgres"`), `GET /api/session` (unauthenticated) `401`, `GET /api/admin/products` (unauthenticated) `401` (`AUTHENTICATION_REQUIRED`), `POST /api/orders` (no origin) `403` (`FORBIDDEN_ORIGIN`).
 - **Còn lại & Lộ trình tiếp theo:**
   - `npm run ops:supabase -- login` vẫn cần chủ dự án tự chạy trong TTY (`~/.supabase/access-token` chưa có; `SUPABASE_ACCESS_TOKEN` trống).
@@ -74,7 +80,7 @@
 ## Checkpoint 18/11/2026 (Tạm kết thúc) — Sửa `ops-cli.mjs` TTY & Tạo sẵn Cloudflare Hyperdrive
 
 - Đã sửa [`scripts/ops-cli.mjs`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/scripts/ops-cli.mjs) hỗ trợ `stdio: 'inherit'` cho TTY (gỡ lỗi đứng lệnh `npm run ops:supabase -- login`).
-- Đã upload Supabase Root 2021 CA (`42155ffe-bf6d-4040-afac-779588547a18`) và tạo xong **Cloudflare Hyperdrive `nari-supabase-db`** (`650301fdebbf4bdfac223cb90ddaa1cd`, `--sslmode=verify-full`), cập nhật [`.gitignore`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/.gitignore).
+- Đã upload Supabase Root 2021 CA (`[REDACTED_CF_CA_ID]`) và tạo xong **Cloudflare Hyperdrive `nari-supabase-db`** (`[REDACTED_HYPERDRIVE_ID]`, `--sslmode=verify-full`), cập nhật [`.gitignore`](.gitignore).
 - **Còn lại phiên sau:** Chạy `npm run ops:supabase -- login`, cài `next@16.4.6` + `@opennextjs/cloudflare`, viết `wrangler.jsonc` / `open-next.config.ts` / Hyperdrive per-request adapter trong `postgres-database.ts`, rồi deploy `nari-home.tylum123.workers.dev`.
 
 ## Checkpoint 18/11/2026 (Cloud Live Wave 3) — Kích hoạt thành công Supabase Wave 3 & Cloudflare Wrangler OAuth
@@ -84,7 +90,7 @@
   - `npm run db:verify` PASS với **`wave3Applied: true`**, **`runtimePolicies: 44`**, `rls: true`, `deniedWrites: true`, `verifiedTls: true`.
   - Đã bật `NARI_SHARED_RATE_LIMIT=postgres`, `NARI_ORDERS_ENABLED=true`, `NARI_BOOKINGS_ENABLED=true` trong `.env`.
 - **Cloudflare Wrangler CLI (`ops:cf`):**
-  - Xác thực thành công OAuth qua Chrome (`tylum123@gmail.com`, Account ID `c0267fa333fa3b1a5b648ebf8a4b419e`), `npm run ops:doctor -- --live` đạt `Supabase DB: OK` + `Cloudflare Wrangler: OK`.
+  - Xác thực thành công OAuth qua Chrome (`[REDACTED_ADMIN_EMAIL]`, Account ID `[REDACTED_CF_ACCOUNT_ID]`), `npm run ops:doctor -- --live` đạt `Supabase DB: OK` + `Cloudflare Wrangler: OK`.
 - **Phần chủ dự án tự chạy:** Bước 2 (`npm run ops:supabase -- login` trên TTY) và Bước 3 (triển khai Cloudflare trên `tylum123.workers.dev`).
 
 ## Checkpoint 18/11/2026 (Giai đoạn 1–4) — Pure PostgreSQL, Brand Nari Home, CLI Supabase/Cloudflare & FE↔BE End-to-End
@@ -227,11 +233,7 @@ Dự án đã đạt bước nhảy vọt quan trọng: hoàn thành toàn bộ 
 
 3. **Task 3 — Authentication & Role-Based Access Control (`Đăng nhập & Đăng ký Admin + Khách hàng`)**:
    - Triển khai xác thực đa vai trò thống nhất tại `src/lib/auth.ts`, `/api/auth/route.ts`, `/dang-nhap/page.tsx`, `account-dialog.tsx`, `header.tsx`.
-   - Cung cấp sẵn 4 tài khoản Demo 1-Click:
-     - `admin@hasaki.vn` (Pass: `Hasaki@123`): Super Admin toàn quyền hệ thống & ERP.
-     - `kho@hasaki.vn` (Pass: `Hasaki@123`): Quản lý Kho Tổng & Điều phối đơn NowFree 2H.
-     - `bacsi@hasaki.vn` (Pass: `Hasaki@123`): Bác sĩ CKI Da liễu Hasaki Clinic Q.10.
-     - `0901234567` (Pass: `Hasaki@123`): Khách hàng thân thiết VIP Diamond.
+   - Tài khoản Demo giai đoạn cũ (đã gỡ bỏ hoàn toàn khỏi mã nguồn ở bản 30/11/2026 để loại trừ cảnh báo rò rỉ thông tin đăng nhập).
    - Header session badge thông minh, tự động hiển thị thông tin phiên đăng nhập và định tuyến đến `/quan-tri` hoặc `/khach-hang/tai-khoan`.
 
 4. **Task 4 — CodeGraph-Partitioned Enterprise ERP Backend & Admin Portal (`/quan-tri`)**:

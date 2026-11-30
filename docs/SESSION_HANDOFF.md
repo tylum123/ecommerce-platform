@@ -1,5 +1,20 @@
 # Session handoff — Hasaki clone
 
+## Checkpoint 30/11/2026 (Security Leak Remediation, CodeGraph Multi-Agent Audit & BA Roadmap)
+
+- **Điều tra & Khắc phục rò rỉ Email/Password trên GitHub (HEAD đã sạch):**
+  - Quét toàn bộ **874 Git blobs** trên `main`, `origin/main` và nhánh local `master`: xác nhận **0/0 secret production thật** từ `.env` và `temp/nari-admin-access.json` (`NARI_POSTGRES_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, mật khẩu admin thật) bị lọt vào Git; chỉ có `refs/heads/main` tồn tại trên `origin`.
+  - Nguyên nhân gây cảnh báo GitHub/GitGuardian: cặp email+password demo thuần cũ, chuỗi `DATABASE_URL`/`POSTGRES_PASSWORD`/`SESSION_SECRET` hardcoded trong `docker-compose.yml`, Admin PII thật trong docs, và chuỗi token fixture dạng `sbp_`/`sb_secret_` trong `test/ops-cli.test.mjs`.
+  - **Đã xử lý sạch ở HEAD (`git grep` = 0 match):** thay biến môi trường bắt buộc trong [`docker-compose.yml`](docker-compose.yml), gỡ bỏ hoàn toàn `DEMO_AUTH_ACCOUNTS` khỏi [`src/lib/auth.ts`](src/lib/auth.ts) + cập nhật [`test/auth-and-routing.test.mjs`](test/auth-and-routing.test.mjs), chuyển token mẫu trong [`test/ops-cli.test.mjs`](test/ops-cli.test.mjs) sang ghép chuỗi động, và redact toàn bộ mật khẩu mẫu / email admin / UUID / Cloudflare Account/Zone/CA ID trong `docs/SESSION_HANDOFF.md`, `PROGRESS.md`, `docs/clone-gap-report.md`.
+  - **Hành động chờ chủ dự án quyết định:** xác minh email cảnh báo cụ thể trên GitHub Security tab, chuyển repo sang Private (khuyến nghị), xóa `temp/nari-admin-access.json` sau khi lưu vào password manager, và xác nhận nếu muốn rewrite lịch sử Git (`git filter-repo`) + xóa nhánh local `master`.
+- **Kiểm toán đa subagent (CodeGraph + Disk + QA):**
+  - `.codegraph/codegraph.db` đang cũ từ `18/11/2026` (lệch 42 file mới, 64 file sửa, 14 file đã xóa; `npx @colbymchenry/codegraph sync` bị lock trên OneDrive).
+  - Phát hiện các lỗi P0 cần ưu tiên xử lý tiếp: (1) vòng đời kho kẹt `reserved_stock` khi đơn chuyển `delivered` hoặc `returned` (`postgres-order-service.ts`), (2) `inventory_movements` ghi lẫn `available_stock` và `total_stock`, (3) đặt đơn thiếu `branchId` bỏ qua giữ kho, (4) chọn thanh toán `"online"` bị treo không có URL/VietQR, (5) webhook `"refunded"` không hoàn kho, (6) `scripts/verify-staff-workspaces.mjs` fail (`3 !== 4`), (7) 11 test PGlite bị skip (thiếu `@electric-sql/pglite` / `NARI_TEST_PGLITE_PATH`) và 1 nhánh early-return ẩn trong `test/postgres-orders.test.cjs:460`.
+- **Kiểm chứng sau chỉnh sửa bảo mật:**
+  - `node --test test/*.mjs test/*.cjs`: **`93` passed, `0` failed** (`11` PGlite skipped).
+  - `npm run typecheck`: **PASS** (`0` errors).
+  - `npm run lint`: **PASS** (`0` errors, `0` warnings).
+
 ## Checkpoint 27/11/2026 (Wave 1–3 Pure E-Commerce, Drop `nari_clinic`, SEO/Icons & Luxury Silk Auth Live) — Deploy `17eef233` lên `https://narihome.io.vn`
 
 - **Wave 1 & 1B — Gỡ bỏ hoàn toàn Clinic & Booking (App + Supabase DB):**
@@ -21,7 +36,7 @@
 
 - **Khắc phục sự cố Server & Kết nối Tên miền chính thức `https://narihome.io.vn`:**
   - Khôi phục Supabase project `ywrzguhuzekkusoupehf` (sau 7 ngày ngủ đông gói Free); xác nhận `npm run db:verify` **PASS** (`ok: true`, `wave3Applied: true`, `currentUser: "nari_catalog_app"`, `verifiedTls: true`, `rls: true`, `runtimePolicies: 44`, `deniedWrites: true`).
-  - Đăng ký tên miền **`narihome.io.vn`** (iNET), trỏ Nameserver về Cloudflare (`alec.ns.cloudflare.com`, `gene.ns.cloudflare.com`, Zone ID `ef8e488c2ada886687ce5b615e867ca2`), và cấu hình Supabase Auth Redirect URLs cho `https://narihome.io.vn/auth/callback` & `https://narihome.io.vn/khoi-phuc-mat-khau`.
+  - Đăng ký tên miền **`narihome.io.vn`** (iNET), trỏ Nameserver về Cloudflare (`alec.ns.cloudflare.com`, `gene.ns.cloudflare.com`, Zone ID `[REDACTED_CF_ZONE_ID]`), và cấu hình Supabase Auth Redirect URLs cho `https://narihome.io.vn/auth/callback` & `https://narihome.io.vn/khoi-phuc-mat-khau`.
   - Cập nhật Custom Domain & domain references sang `narihome.io.vn` trong [`wrangler.jsonc`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/wrangler.jsonc), [`src/lib/brand-config.ts`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/lib/brand-config.ts), [`src/app/sitemap.ts`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/app/sitemap.ts), [`src/app/robots.ts`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/app/robots.ts), [`src/lib/seo/seo-engine.ts`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/lib/seo/seo-engine.ts), [`src/components/sites/nari/footer.tsx`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/components/sites/nari/footer.tsx), [`src/components/sites/nari/customer-portal-view.tsx`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/components/sites/nari/customer-portal-view.tsx), [`src/lib/support-stores.ts`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/src/lib/support-stores.ts).
   - Viết lại hoàn chỉnh [`README.md`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/README.md) trình bày đầy đủ kiến trúc hệ thống (Mermaid diagram), tech stack, cấu trúc thư mục, 4 schemas/18 bảng/44 RLS policies PostgreSQL, bảo mật RBAC, hướng dẫn cài đặt & deploy Cloudflare Workers.
 - **Kiểm chứng & Triển khai Production (`https://narihome.io.vn`):**
@@ -96,7 +111,7 @@
   - Xác nhận `npm run lint` (`0` errors) và `npm run db:verify` PASS (`wave3Applied: true`, `products: 2`, `branches: 1`, `inventory_balances: 2`, `services: 1`).
 - **Kiểm chứng Live End-to-End (`https://nari-home.tylum123.workers.dev`):**
   - `GET /` (`200`, hiển thị đủ 2 sản phẩm), `/api/products` (`200`, `2` sp), `/api/stores` (`200`, `total: 1`), `POST /api/cart/quote` (`200`, `subtotal: 390000` + VietQR), `/san-pham/*`, `/danh-muc/*`, `/thuong-hieu/*`, `/booking`, `/he-thong-cua-hang`, `/gio-hang`, `/thanh-toan` đều trả HTTP `200`.
-- **Tài khoản Admin đã cấp sẵn trên Supabase (`nari_identity.provisioned_identities`):** `user_id: 9f183fe9-6dda-43d0-a4b6-f2c9e7da7305`, email `tylum123@gmail.com`, role `admin`, `active: true` (đăng nhập tại `/dang-nhap`).
+- **Tài khoản Admin đã cấp sẵn trên Supabase (`nari_identity.provisioned_identities`):** `user_id: [REDACTED_ADMIN_UUID]`, email `[REDACTED_ADMIN_EMAIL]`, role `admin`, `active: true` (đăng nhập tại `/dang-nhap`).
 
 ## Checkpoint 19/11/2026 (Cloudflare Workers Live) — Triển khai OpenNext Workers + Hyperdrive lên `nari-home.tylum123.workers.dev`
 
@@ -113,7 +128,7 @@
   - `node --test test/*.mjs test/*.cjs`: `77` passed, `0` failed (`10` PGlite integration tests skipped khi `NARI_TEST_PGLITE_PATH` chưa đặt, khớp `.github/workflows/ci.yml`); `test/postgres-foundation.test.cjs`: `7/7` pass.
   - `npm run lint`: **PASS** (`0` errors, `0` warnings).
   - `npx next typegen` & `npm run typecheck`: **PASS** (`0` errors).
-  - `npm run ops:doctor -- --live`: **PASS** (`Supabase DB: OK`, `wave3Applied: true`, `runtimePolicies: 44`, `Cloudflare Wrangler: OK` `tylum123@gmail.com`).
+  - `npm run ops:doctor -- --live`: **PASS** (`Supabase DB: OK`, `wave3Applied: true`, `runtimePolicies: 44`, `Cloudflare Wrangler: OK` `[REDACTED_ADMIN_EMAIL]`).
   - Live HTTPS Probes sau khi nạp secrets:
     - `GET /` → HTTP `200` (`Nari Home` rendered, `42090` bytes).
     - `GET /api/products` (2 sequential + 2 concurrent `Promise.all`) → tất cả `4` trả HTTP `200` (không có lỗi cross-request I/O hay 500/503).
@@ -129,9 +144,9 @@
 
 - **Đã hoàn tất & kiểm chứng trong bước này:**
   - **Sửa [`scripts/ops-cli.mjs`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/scripts/ops-cli.mjs):** Truyền `stdio: 'inherit'` khi chạy `ops:supabase` / `ops:cf` trong terminal TTY để lệnh `npm run ops:supabase -- login` không bị nuốt prompt/đứng hình.
-  - **Hạ tầng Cloudflare đã tạo sẵn trên tài khoản `c0267fa333fa3b1a5b648ebf8a4b419e` (`tylum123.workers.dev`):**
-    - Custom CA `nari-supabase-ca` (Supabase Root 2021 CA): ID `42155ffe-bf6d-4040-afac-779588547a18`.
-    - Hyperdrive `nari-supabase-db` (`aws-1-ap-southeast-2.pooler.supabase.com:5432`, `--sslmode=verify-full`): ID `650301fdebbf4bdfac223cb90ddaa1cd`.
+  - **Hạ tầng Cloudflare đã tạo sẵn trên tài khoản `[REDACTED_CF_ACCOUNT_ID]` (`tylum123.workers.dev`):**
+    - Custom CA `nari-supabase-ca` (Supabase Root 2021 CA): ID `[REDACTED_CF_CA_ID]`.
+    - Hyperdrive `nari-supabase-db` (`aws-1-ap-southeast-2.pooler.supabase.com:5432`, `--sslmode=verify-full`): ID `[REDACTED_HYPERDRIVE_ID]`.
   - Cập nhật [`.gitignore`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/.gitignore) bỏ qua `.open-next/`, `.wrangler/`, `cloudflare-env.d.ts`.
   - Đã hủy clean `npm install` dở dang (`@opennextjs/cloudflare` / `next@16.4.6`) và xóa `open-next.config.ts` tạm để repo giữ trạng thái ổn định trên `next@16.3.5` (`.next` / Node.js).
 - **Việc còn lại ở phiên sau (tiếp nối ngay):**
@@ -152,13 +167,13 @@
   - `npm run ops:doctor -- --live` → exit `0` (`Supabase DB: OK`, `Cloudflare Wrangler: OK`).
 - **2 bước chủ dự án sẽ tự thực hiện khi sẵn sàng:**
   - Chạy `npm run ops:supabase -- login` trong terminal tương tác để cấp phiên CLI Supabase (hoặc điền `SUPABASE_ACCESS_TOKEN`).
-  - Triển khai Cloudflare trên tài khoản `c0267fa333fa3b1a5b648ebf8a4b419e` (`tylum123.workers.dev`) theo kiến trúc đã chọn.
+  - Triển khai Cloudflare trên tài khoản `[REDACTED_CF_ACCOUNT_ID]` (`tylum123.workers.dev`) theo kiến trúc đã chọn.
 
 ## Checkpoint 18/11/2026 (Chrome Ops) — Xác thực Cloudflare Wrangler OAuth & Khớp ID Dashboard
 
-- **Xác thực Cloudflare Wrangler (`tylum123@gmail.com`):**
-  - Hoàn tất OAuth qua Chrome (`127.0.0.1:9222`): `npm run ops:cf -- whoami` xác nhận `Account Name: Tylum123@gmail.com's Account`, `Account ID: c0267fa333fa3b1a5b648ebf8a4b419e`, subdomain `tylum123.workers.dev` (chưa có domain/zone hoặc Workers project).
-  - Điền 2 định danh không nhạy cảm vào `.env`: `SUPABASE_PROJECT_REF=ywrzguhuzekkusoupehf`, `CLOUDFLARE_ACCOUNT_ID=c0267fa333fa3b1a5b648ebf8a4b419e`.
+- **Xác thực Cloudflare Wrangler (`[REDACTED_ADMIN_EMAIL]`):**
+  - Hoàn tất OAuth qua Chrome (`127.0.0.1:9222`): `npm run ops:cf -- whoami` xác nhận `Account Name: [REDACTED]`, `Account ID: [REDACTED_CF_ACCOUNT_ID]`, subdomain `tylum123.workers.dev` (chưa có domain/zone hoặc Workers project).
+  - Điền 2 định danh vào `.env`: `SUPABASE_PROJECT_REF=<project-ref>`, `CLOUDFLARE_ACCOUNT_ID=<account-id>`.
   - Cập nhật [`scripts/ops-cli.mjs`](file:///C:/Users/MyPC/OneDrive/M%C3%A1y%20t%C3%ADnh/hasaki-clone/scripts/ops-cli.mjs) để `npm run ops:doctor -- --live` kiểm tra trực tiếp `wrangler whoami` ngay cả khi dùng OAuth (không cần static `CLOUDFLARE_API_TOKEN`); `test/ops-cli.test.mjs` đạt `8/8` pass và `ops:doctor -- --live` trả `Supabase DB: OK` + `Cloudflare Wrangler: OK`.
 - **Trạng thái Supabase CLI & Wave 3 DDL cần quyết định từ chủ dự án:**
   - `supabase login` từ chối non-TTY (`LoginMissingTokenError`); cần chạy 1 lần trong terminal tương tác (`npm run ops:supabase -- login`) hoặc điền `SUPABASE_ACCESS_TOKEN`.
@@ -317,10 +332,10 @@ Bàn giao toàn diện hệ thống Hasaki Clone sau khi hoàn thành 6 đợt n
   - Khách hàng (`customer`): Quản lý hồ sơ cá nhân, hạng thành viên (Member/Silver/Gold/Diamond), điểm thưởng Hasaki Reward Points, địa chỉ giao hàng và lịch sử đơn hàng tại `/khach-hang/tai-khoan`.
   - Ban quản trị & Vận hành ERP (`admin`, `store_manager`, `warehouse_staff`, `clinic_doctor`, `cs_agent`).
 - **4 tài khoản Demo 1-Click tích hợp sẵn**:
-  1. `admin@hasaki.vn` (Mật khẩu: `Hasaki@123`) — Quản trị viên cấp cao (Super Admin), toàn quyền ERP & hệ thống.
-  2. `kho@hasaki.vn` (Mật khẩu: `Hasaki@123`) — Quản lý kho tổng & Điều phối đơn NowFree 2H.
-  3. `bacsi@hasaki.vn` (Mật khẩu: `Hasaki@123`) — Bác sĩ CKI Da liễu phụ trách Hasaki Clinic Quận 10.
-  4. `0901234567` (Mật khẩu: `Hasaki@123`) — Khách hàng thân thiết VIP Diamond (2.850 điểm thưởng).
+  1. `[REDACTED_DEMO_ADMIN]` — Quản trị viên cấp cao (Super Admin), toàn quyền ERP & hệ thống (đã gỡ khỏi mã nguồn 30/11/2026).
+  2. `[REDACTED_DEMO_WAREHOUSE]` — Quản lý kho tổng & Điều phối đơn NowFree 2H (đã gỡ khỏi mã nguồn 30/11/2026).
+  3. `[REDACTED_DEMO_CLINIC]` — Bác sĩ CKI Da liễu (đã gỡ khỏi mã nguồn 30/11/2026).
+  4. `[REDACTED_DEMO_CUSTOMER]` — Khách hàng thân thiết VIP Diamond (đã gỡ khỏi mã nguồn 30/11/2026).
 - Badge người dùng thời gian thực trên Header, tự động nhận diện vai trò và chuyển hướng thông minh vào `/quan-tri` hoặc `/khach-hang/tai-khoan`.
 
 ---

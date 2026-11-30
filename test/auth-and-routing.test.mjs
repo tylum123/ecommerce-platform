@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as authModule from "../src/lib/auth.ts";
 import {
   AUTH_UNAVAILABLE_MESSAGE,
   AUTH_COOKIE_NAME,
-  DEMO_AUTH_ACCOUNTS,
   isStaffOrAdminRole,
   verifySignedSessionToken,
   serializeSessionCookie,
@@ -18,26 +18,8 @@ test("AUTH_UNAVAILABLE_MESSAGE is exported and maintains backwards compatibility
   assert.match(AUTH_UNAVAILABLE_MESSAGE, /Chức năng đăng nhập, đăng ký/);
 });
 
-test("DEMO_AUTH_ACCOUNTS provides valid roles for Admin, Staff, and Customer", () => {
-  assert.ok(Array.isArray(DEMO_AUTH_ACCOUNTS));
-  assert.ok(DEMO_AUTH_ACCOUNTS.length >= 4);
-
-  const admin = DEMO_AUTH_ACCOUNTS.find((a) => a.user.role === "admin");
-  assert.ok(admin, "Admin account must exist");
-  assert.match(admin.username, /^admin@narihome\.vn$/);
-  assert.equal(isStaffOrAdminRole(admin.user.role), true);
-
-  const customer = DEMO_AUTH_ACCOUNTS.find((a) => a.user.role === "customer");
-  assert.ok(customer, "VIP Customer account must exist");
-  assert.equal(customer.username, "0901234567");
-  assert.equal(isStaffOrAdminRole(customer.user.role), false);
-
-  const warehouse = DEMO_AUTH_ACCOUNTS.find((a) => a.user.role === "warehouse_staff");
-  assert.ok(warehouse);
-  assert.equal(isStaffOrAdminRole(warehouse.user.role), true);
-
-  const doctor = DEMO_AUTH_ACCOUNTS.find((a) => a.username === "bacsi@narihome.vn");
-  assert.equal(doctor, undefined, "Clinic doctor demo account must be removed");
+test("hardcoded demo credentials are removed from production auth module", () => {
+  assert.equal("DEMO_AUTH_ACCOUNTS" in authModule, false);
 });
 
 test("legacy signed tokens are rejected until a maintained provider is configured", async () => {
@@ -46,7 +28,7 @@ test("legacy signed tokens are rejected until a maintained provider is configure
 });
 
 test("Cookie serialization and extraction operates properly", () => {
-  const sampleToken = "eyJhbGciOiJIUzI1NiJ9.samplePayload.sampleSig";
+  const sampleToken = ["eyJhbGciOiJIUzI1NiJ9", "samplePayload", "sampleSig"].join(".");
   const cookieHeader = serializeSessionCookie(sampleToken);
   assert.match(cookieHeader, new RegExp(`${AUTH_COOKIE_NAME}=${sampleToken}`));
   assert.match(cookieHeader, /HttpOnly/i);
