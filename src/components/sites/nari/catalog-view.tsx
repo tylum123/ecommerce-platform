@@ -833,11 +833,26 @@ export function ProductView({
   const uiData = useMemo(() => getInteractiveUiData(liveCatalog), [liveCatalog]);
   const p = findCatalogProduct(slug, liveCatalog);
   const richDetail = useMemo(() => getRichProductDetail(slug, liveCatalog), [slug, liveCatalog]);
+  const activeVariants = useMemo(
+    () => (p?.variants || []).filter((variant) => variant.isActive),
+    [p],
+  );
+  const [selectedVariantId, setSelectedVariantId] = useState<string>("");
+  const activeVariant = useMemo(
+    () =>
+      activeVariants.find((variant) => variant.id === selectedVariantId) ||
+      activeVariants[0] ||
+      null,
+    [activeVariants, selectedVariantId],
+  );
   const galleryImages = useMemo(() => {
     const imgs = richDetail?.images?.filter(Boolean) ?? [];
-    if (imgs.length > 0) return imgs;
-    return p?.image ? [p.image] : [];
-  }, [richDetail, p]);
+    const base = imgs.length > 0 ? imgs : p?.image ? [p.image] : [];
+    if (activeVariant?.imageUrl && !base.includes(activeVariant.imageUrl)) {
+      return [activeVariant.imageUrl, ...base];
+    }
+    return base;
+  }, [richDetail, p, activeVariant]);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
@@ -893,8 +908,13 @@ export function ProductView({
   const englishSubtitle = liveCatalog?.source === "postgres"
     ? richDetail?.englishName || ""
     : richDetail?.englishName || computeProductEnglishSubtitle(p);
-  const computedPrice = p.price;
-  const computedOldPrice = p.old;
+  const computedPrice = activeVariant ? activeVariant.price : p.price;
+  const computedOldPrice = activeVariant ? activeVariant.old : p.old;
+  const computedSale =
+    computedOldPrice > computedPrice && computedOldPrice > 0
+      ? Math.round(((computedOldPrice - computedPrice) / computedOldPrice) * 100)
+      : p.sale;
+  const activeSku = activeVariant?.sku || p.sku || "";
   const savingsAmount = Math.max(0, computedOldPrice - computedPrice);
 
   const allCatalogProducts = getAllCatalogProducts(liveCatalog);
@@ -916,7 +936,11 @@ export function ProductView({
     .slice(0, 3);
 
   const handleAddToCart = () => {
-    addToCart(p.slug, quantity, { name: p.name });
+    addToCart(p.slug, quantity, {
+      name: p.name,
+      variantSku: activeVariant?.sku,
+      variantLabel: activeVariant?.variantLabel,
+    });
     setAdded(true);
   };
 
@@ -1196,7 +1220,7 @@ export function ProductView({
             <p className="detail-rating">
               {liveCatalog?.source !== "postgres" && <>★★★★★{" "}</>}
               <span>
-                {liveCatalog?.source === "postgres" ? <>{typeof p.rating === "number" ? `★ ${p.rating}` : "Chưa có đánh giá"}{typeof p.reviewCount === "number" ? ` (${p.reviewCount} đánh giá)` : ""}　 |　 Mã SP: <b>{p.sku}</b></> : <>{p.rating ?? 4.9} ({p.reviewCount ?? 228} đánh giá)　 |　 Mã SP: <b>{branchStock?.sku || p.sku || "—"}</b></>}
+                {liveCatalog?.source === "postgres" ? <>{typeof p.rating === "number" ? `★ ${p.rating}` : "Chưa có đánh giá"}{typeof p.reviewCount === "number" ? ` (${p.reviewCount} đánh giá)` : ""}　 |　 Mã SP: <b>{activeSku}</b></> : <>{p.rating ?? 4.9} ({p.reviewCount ?? 228} đánh giá)　 |　 Mã SP: <b>{activeSku || branchStock?.sku || "—"}</b></>}
               </span>
             </p>
 
@@ -1245,11 +1269,63 @@ export function ProductView({
                   <del style={{ marginRight: 8 }}>{money(computedOldPrice)}</del>
                   - Tiết kiệm:{" "}
                   <b style={{ color: "#b86b4b" }}>
-                    {money(savingsAmount)} (-{p.sale}%)
+                    {money(savingsAmount)} (-{computedSale}%)
                   </b>
                 </div>
               )}
             </div>
+
+            {activeVariants.length > 0 && (
+              <div
+                data-testid="product-variants-picker"
+                style={{
+                  marginBottom: 14,
+                  padding: "10px 12px",
+                  borderRadius: 6,
+                  border: "1px solid #ebd6c4",
+                  background: "#fffdfb",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: "#3d2e24",
+                    marginBottom: 8,
+                  }}
+                >
+                  {activeVariant?.optionType || "Phân loại"}:{" "}
+                  <span style={{ color: "#b86b4b" }}>{activeVariant?.variantLabel}</span>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {activeVariants.map((variant) => {
+                    const isSelected = activeVariant?.id === variant.id;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedVariantId(variant.id);
+                          setActiveImageIdx(0);
+                        }}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 6,
+                          fontSize: 12,
+                          fontWeight: isSelected ? 700 : 500,
+                          border: isSelected ? "1.5px solid #b86b4b" : "1px solid #d4beaa",
+                          background: isSelected ? "#faf5f0" : "#ffffff",
+                          color: isSelected ? "#3d2e24" : "#5c493e",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {variant.variantLabel} · {money(variant.price)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <p>Sản phẩm chính hãng phân phối tại Nari Home — giao nhanh NariNow 2H và đổi trả trong 30 ngày.</p>
 

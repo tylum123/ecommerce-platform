@@ -27,6 +27,7 @@ import {
 import type {
   LiveCatalogOverridesState,
   LiveProductOverride,
+  LiveProductVariant,
   ManagedCatalogProduct,
 } from "@/lib/live-catalog";
 import { AdminBannerEditor } from "@/components/sites/nari/admin-banner-editor";
@@ -46,7 +47,17 @@ import { cn } from "@/lib/utils";
 
 type ManagedProduct = ManagedCatalogProduct;
 type PageTab = "products" | "references" | "banners";
-type DrawerTab = "basic" | "media" | "details";
+type DrawerTab = "basic" | "variants" | "media" | "details";
+
+interface VariantDraft {
+  id: string;
+  sku: string;
+  variantLabel: string;
+  optionType: string;
+  price: string;
+  old: string;
+  imageUrl: string;
+}
 
 interface CategoryOption {
   id: string;
@@ -380,6 +391,7 @@ export function AdminProductsView() {
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [brands, setBrands] = useState<CategoryOption[]>([]);
   const [form, setForm] = useState(emptyProduct);
+  const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>([]);
   const [editing, setEditing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("basic");
@@ -667,6 +679,7 @@ export function AdminProductsView() {
 
   function openCreateDrawer() {
     setForm(emptyProduct);
+    setVariantDrafts([]);
     setEditing(false);
     setDrawerTab("basic");
     setError("");
@@ -696,6 +709,19 @@ export function AdminProductsView() {
       usageHtml: product.usageHtml || "",
       specsText: (product.specs || []).map((spec) => `${spec.label}|${spec.value}`).join("\n"),
     });
+    setVariantDrafts(
+      (product.variants || [])
+        .filter((v) => v.isActive)
+        .map((v) => ({
+          id: v.id,
+          sku: v.sku,
+          variantLabel: v.variantLabel,
+          optionType: v.optionType || "Dung tích",
+          price: String(v.price),
+          old: String(v.old),
+          imageUrl: v.imageUrl || "",
+        })),
+    );
     setEditing(true);
     setDrawerTab("basic");
     setNotice("");
@@ -757,6 +783,42 @@ export function AdminProductsView() {
       return;
     }
 
+    const parsedVariants: LiveProductVariant[] = [];
+    for (let idx = 0; idx < variantDrafts.length; idx += 1) {
+      const draft = variantDrafts[idx];
+      const vSku = draft.sku.trim();
+      const vLabel = draft.variantLabel.trim();
+      const vOption = draft.optionType.trim() || "Dung tích";
+      const vPrice = Number(draft.price);
+      const vOld = draft.old.trim() === "" ? vPrice : Number(draft.old);
+      if (
+        !vSku ||
+        !SKU_PATTERN.test(vSku) ||
+        !vLabel ||
+        !Number.isSafeInteger(vPrice) ||
+        vPrice < 0 ||
+        !Number.isSafeInteger(vOld) ||
+        vOld < vPrice
+      ) {
+        setDrawerTab("variants");
+        setError(
+          `Biến thể #${idx + 1} chưa hợp lệ (kiểm tra SKU không dấu, tên biến thể và giá bán <= giá gốc).`,
+        );
+        return;
+      }
+      parsedVariants.push({
+        id: draft.id.trim() || `${form.id || "new"}:variant:${vSku.toLowerCase()}`,
+        sku: vSku,
+        variantLabel: vLabel,
+        optionType: vOption,
+        price: vPrice,
+        old: vOld,
+        imageUrl: draft.imageUrl.trim() || undefined,
+        sortOrder: idx,
+        isActive: true,
+      });
+    }
+
     setSaving(true);
     try {
       const { imagesText: _imagesText, specsText: _specsText, ...productFields } = form;
@@ -773,11 +835,13 @@ export function AdminProductsView() {
           old,
           images: gallery,
           specs: specs.map(({ label, value }) => ({ label, value })),
+          variants: parsedVariants,
         }),
       });
       if (!data.product?.slug) throw new Error("Máy chủ chưa xác nhận sản phẩm đã lưu.");
       setNotice(`Máy chủ đã lưu sản phẩm: ${data.product.name}.`);
       setForm(emptyProduct);
+      setVariantDrafts([]);
       setEditing(false);
       setDrawerOpen(false);
       await loadProducts();
@@ -1758,9 +1822,10 @@ export function AdminProductsView() {
             </div>
 
             {/* Sub-tab Bar */}
-            <div className="flex items-center gap-1 border-b border-[#efe2d4] bg-white px-6 py-2.5">
+            <div className="flex flex-wrap items-center gap-1 border-b border-[#efe2d4] bg-white px-6 py-2.5">
               {[
                 { id: "basic" as const, label: "Thông tin cơ bản", icon: Layers },
+                { id: "variants" as const, label: `Biến thể (${variantDrafts.length})`, icon: Tag },
                 { id: "media" as const, label: "Hình ảnh & Storage", icon: ImageIcon },
                 { id: "details" as const, label: "Mô tả & Thông số", icon: FileText },
               ].map((st) => {
@@ -1907,7 +1972,157 @@ export function AdminProductsView() {
                     </label>
                   </div>
 
-                  {/* SUB-TAB 2: MEDIA */}
+                  {/* SUB-TAB 2: VARIANTS */}
+                  <div className={drawerTab === "variants" ? "space-y-4" : "hidden"}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#efe2d4] bg-[#faf5f0] px-4 py-3">
+                      <div className="text-xs text-[#5c493e]">
+                        <strong className="text-[#3d2e24]">Biến thể dung tích / màu sắc (tùy chọn)</strong>
+                        <p className="mt-0.5 text-[11px] text-[#7c685c]">
+                          Mỗi biến thể có SKU và giá riêng. Tồn kho chi nhánh dùng chung theo sản phẩm gốc.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVariantDrafts((prev) => [
+                            ...prev,
+                            {
+                              id: "",
+                              sku: form.sku ? `${form.sku}-V${prev.length + 1}` : "",
+                              variantLabel: "",
+                              optionType: "Dung tích",
+                              price: form.price || "",
+                              old: form.old || form.price || "",
+                              imageUrl: "",
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#523d30]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Thêm biến thể</span>
+                      </button>
+                    </div>
+
+                    {variantDrafts.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-[#e6d5c5] px-4 py-8 text-center text-xs text-[#7c685c]">
+                        Sản phẩm này chưa có biến thể riêng. Nhấn &quot;Thêm biến thể&quot; để tạo các tùy chọn dung tích hoặc màu sắc.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {variantDrafts.map((draft, idx) => (
+                          <div
+                            key={`${draft.id || "draft"}-${idx}`}
+                            className="rounded-xl border border-[#e6d5c5] bg-white p-3.5"
+                          >
+                            <div className="mb-2 flex items-center justify-between">
+                              <span className="text-xs font-bold text-[#3d2e24]">Biến thể #{idx + 1}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVariantDrafts((prev) => prev.filter((_, rowIndex) => rowIndex !== idx))
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                Xóa
+                              </button>
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <label className="text-xs font-semibold text-[#5c493e]">
+                                SKU biến thể *
+                                <input
+                                  value={draft.sku}
+                                  onChange={(e) =>
+                                    setVariantDrafts((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, sku: e.target.value } : item)),
+                                    )
+                                  }
+                                  placeholder="NARI-SRM-001-50ML"
+                                  className={inputClass}
+                                />
+                              </label>
+                              <label className="text-xs font-semibold text-[#5c493e]">
+                                Tên phân loại *
+                                <input
+                                  value={draft.variantLabel}
+                                  onChange={(e) =>
+                                    setVariantDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, variantLabel: e.target.value } : item,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="50ml / Màu #01 Hồng Đất"
+                                  className={inputClass}
+                                />
+                              </label>
+                              <label className="text-xs font-semibold text-[#5c493e]">
+                                Nhóm thuộc tính
+                                <input
+                                  value={draft.optionType}
+                                  onChange={(e) =>
+                                    setVariantDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, optionType: e.target.value } : item,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Dung tích"
+                                  className={inputClass}
+                                />
+                              </label>
+                              <label className="text-xs font-semibold text-[#5c493e]">
+                                Ảnh riêng (tùy chọn)
+                                <input
+                                  value={draft.imageUrl}
+                                  onChange={(e) =>
+                                    setVariantDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, imageUrl: e.target.value } : item,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="https://... hoặc /..."
+                                  className={inputClass}
+                                />
+                              </label>
+                              <label className="text-xs font-semibold text-[#5c493e]">
+                                Giá bán (VND) *
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={draft.price}
+                                  onChange={(e) =>
+                                    setVariantDrafts((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, price: e.target.value } : item)),
+                                    )
+                                  }
+                                  className={inputClass}
+                                />
+                              </label>
+                              <label className="text-xs font-semibold text-[#5c493e]">
+                                Giá gốc (VND)
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={draft.old}
+                                  onChange={(e) =>
+                                    setVariantDrafts((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, old: e.target.value } : item)),
+                                    )
+                                  }
+                                  className={inputClass}
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SUB-TAB 3: MEDIA */}
                   <div className={drawerTab === "media" ? "space-y-4" : "hidden"}>
                     <div className="flex flex-col gap-4 rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/60 p-4 sm:flex-row sm:items-center">
                       <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#e6d5c5] bg-white">
@@ -2032,6 +2247,7 @@ export function AdminProductsView() {
                   disabled={busy}
                   onClick={() => {
                     setForm(emptyProduct);
+                    setVariantDrafts([]);
                     setEditing(false);
                     setError("");
                     setNotice("");

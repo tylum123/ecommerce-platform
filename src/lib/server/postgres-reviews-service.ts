@@ -569,3 +569,148 @@ export async function replyAdminReviewOrQuestion(
     question: mapQuestionRow(updatedRes.rows[0]),
   };
 }
+
+export interface AdminFeedbackReviewItem extends ProductReviewRecord {
+  productSlug: string;
+  productName: string;
+  productSku: string;
+}
+
+export interface AdminFeedbackQuestionItem extends ProductQuestionRecord {
+  productSlug: string;
+  productName: string;
+  productSku: string;
+}
+
+export interface ListAdminProductFeedbackResult {
+  reviews: AdminFeedbackReviewItem[];
+  questions: AdminFeedbackQuestionItem[];
+  counts: {
+    totalReviews: number;
+    unansweredReviews: number;
+    totalQuestions: number;
+    unansweredQuestions: number;
+  };
+}
+
+/** List product reviews & Q&A across catalog for Admin/CSKH moderation queues. */
+export async function listAdminProductFeedback(
+  db: CatalogSqlDatabase,
+  filters?: {
+    kind?: "all" | "review" | "question";
+    status?: "all" | "published" | "hidden";
+    unansweredOnly?: boolean;
+    search?: string;
+    limit?: number;
+  },
+): Promise<ListAdminProductFeedbackResult> {
+  const kind = filters?.kind || "all";
+  const status = filters?.status || "all";
+  const unansweredOnly = Boolean(filters?.unansweredOnly);
+  const search = (filters?.search || "").trim();
+  const limit = Number.isFinite(filters?.limit)
+    ? Math.min(200, Math.max(1, Math.floor(filters!.limit!)))
+    : 100;
+
+  let reviews: AdminFeedbackReviewItem[] = [];
+  let questions: AdminFeedbackQuestionItem[] = [];
+
+  try {
+    if (kind === "all" || kind === "review") {
+      const reviewConditions: string[] = [];
+      const reviewValues: unknown[] = [];
+      if (status === "published" || status === "hidden") {
+        reviewValues.push(status);
+        reviewConditions.push(`r.status = $${reviewValues.length}`);
+      }
+      if (unansweredOnly) {
+        reviewConditions.push(`btrim(COALESCE(r.admin_reply, '')) = ''`);
+      }
+      if (search) {
+        reviewValues.push(`%${search}%`);
+        const idx = reviewValues.length;
+        reviewConditions.push(
+          `(p.name ILIKE $${idx} OR p.sku ILIKE $${idx} OR r.author_name ILIKE $${idx} OR r.comment ILIKE $${idx})`,
+        );
+      }
+      reviewValues.push(limit);
+      const whereClause = reviewConditions.length > 0 ? `WHERE ${reviewConditions.join(" AND ")}` : "";
+      const res = await db.query(
+        `SELECT r.id, r.product_id, r.user_id, r.order_id, r.author_name, r.rating, r.comment,
+                r.is_verified_purchase, r.status, r.admin_reply, r.created_at, r.updated_at,
+                p.slug AS product_slug, p.name AS product_name, p.sku AS product_sku
+         FROM nari_catalog.product_reviews r
+         JOIN nari_catalog.products p ON p.id = r.product_id
+         ${whereClause}
+         ORDER BY r.created_at DESC
+         LIMIT $${reviewValues.length}`,
+        reviewValues,
+      );
+      reviews = res.rows.map((row) => ({
+        ...mapReviewRow(row),
+        productSlug: String(row.product_slug ?? ""),
+        productName: String(row.product_name ?? ""),
+        productSku: String(row.product_sku ?? ""),
+      }));
+    }
+
+    if (kind === "all" || kind === "question") {
+      const qConditions: string[] = [];
+      const qValues: unknown[] = [];
+      if (status === "published" || status === "hidden") {
+        qValues.push(status);
+        qConditions.push(`q.status = $${qValues.length}`);
+      }
+      if (unansweredOnly) {
+        qConditions.push(`btrim(COALESCE(q.answer, '')) = ''`);
+      }
+      if (search) {
+        qValues.push(`%${search}%`);
+        const idx = qValues.length;
+        qConditions.push(
+          `(p.name ILIKE $${idx} OR p.sku ILIKE $${idx} OR q.author_name ILIKE $${idx} OR q.question ILIKE $${idx})`,
+        );
+      }
+      qValues.push(limit);
+      const whereClause = qConditions.length > 0 ? `WHERE ${qConditions.join(" AND ")}` : "";
+      const res = await db.query(
+        `SELECT q.id, q.product_id, q.user_id, q.author_name, q.question, q.answer,
+                q.answered_by, q.answered_at, q.status, q.created_at,
+                p.slug AS product_slug, p.name AS product_name, p.sku AS product_sku
+         FROM nari_catalog.product_questions q
+         JOIN nari_catalog.products p ON p.id = q.product_id
+         ${whereClause}
+         ORDER BY q.created_at DESC
+         LIMIT $${qValues.length}`,
+        qValues,
+      );
+      questions = res.rows.map((row) => ({
+        ...mapQuestionRow(row),
+        productSlug: String(row.product_slug ?? ""),
+        productName: String(row.product_name ?? ""),
+        productSku: String(row.product_sku ?? ""),
+      }));
+    }
+  } catch (error) {
+    const sqlCode = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (sqlCode === "42P01") {
+      return {
+        reviews: [],
+        questions: [],
+        counts: { totalReviews: 0, unansweredReviews: 0, totalQuestions: 0, unansweredQuestions: 0 },
+      };
+    }
+    throw error;
+  }
+
+  return {
+    reviews,
+    questions,
+    counts: {
+      totalReviews: reviews.length,
+      unansweredReviews: reviews.filter((r) => !r.adminReply.trim()).length,
+      totalQuestions: questions.length,
+      unansweredQuestions: questions.filter((q) => !q.answer.trim()).length,
+    },
+  };
+}

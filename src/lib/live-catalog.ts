@@ -5,6 +5,18 @@
  */
 
 
+export interface LiveProductVariant {
+  id: string;
+  sku: string;
+  variantLabel: string;
+  optionType: string;
+  price: number;
+  old: number;
+  imageUrl?: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
 export interface LiveProductOverride {
   catalogSource?: "postgres";
   id?: string;
@@ -29,6 +41,7 @@ export interface LiveProductOverride {
   ingredientsHtml?: string;
   usageHtml?: string;
   specs?: Array<{ label: string; value: string }>;
+  variants?: LiveProductVariant[];
   isCustom?: boolean;
   updatedAt: string;
 }

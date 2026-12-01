@@ -49,7 +49,6 @@ const CATEGORY_ID_TO_SLUG: Record<string, string> = {
   "103": "nuoc-hoa-c103.html",
   "156": "thuc-pham-chuc-nang-c156.html",
   "323": "cham-soc-rang-mieng-c323.html",
-  "331": "nari-clinic-spa.html",
   "1855": "lam-sach-da-c1855.html",
   "1857": "toner-c1857.html",
   "1901": "ve-sinh-phu-nu-c1901.html",

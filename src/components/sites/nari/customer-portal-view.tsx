@@ -536,6 +536,54 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const [loyaltyVndPerPoint, setLoyaltyVndPerPoint] = useState<number>(10_000);
   const [loyaltyLedgerLoaded, setLoyaltyLedgerLoaded] = useState(false);
   const [loyaltyLedgerError, setLoyaltyLedgerError] = useState("");
+  const [rewardCatalog, setRewardCatalog] = useState<
+    Array<{
+      id: string;
+      title: string;
+      description: string;
+      pointsCost: number;
+      discountAmount: number;
+      minOrderAmount: number;
+      validDays: number;
+    }>
+  >([
+    {
+      id: "REWARD_25K",
+      title: "Voucher giảm 25.000₫",
+      description: "Áp dụng cho đơn hàng từ 150.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+      pointsCost: 50,
+      discountAmount: 25_000,
+      minOrderAmount: 150_000,
+      validDays: 90,
+    },
+    {
+      id: "REWARD_50K",
+      title: "Voucher giảm 50.000₫",
+      description: "Áp dụng cho đơn hàng từ 250.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+      pointsCost: 100,
+      discountAmount: 50_000,
+      minOrderAmount: 250_000,
+      validDays: 90,
+    },
+    {
+      id: "REWARD_100K",
+      title: "Voucher giảm 100.000₫",
+      description: "Áp dụng cho đơn hàng từ 450.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+      pointsCost: 200,
+      discountAmount: 100_000,
+      minOrderAmount: 450_000,
+      validDays: 90,
+    },
+  ]);
+  const [redeemingRewardId, setRedeemingRewardId] = useState<string | null>(null);
+  const [redeemError, setRedeemError] = useState("");
+  const [redeemedVoucher, setRedeemedVoucher] = useState<{
+    code: string;
+    title: string;
+    discountAmount: number;
+    minOrderAmount: number;
+    expiresAt: string;
+  } | null>(null);
 
   // Tab: uu-dai (Public active vouchers from PostgreSQL /api/vouchers)
   const [vouchers, setVouchers] = useState<PortalVoucherItem[]>([]);
@@ -859,6 +907,21 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
           if (typeof loyaltyObj.vndPerPoint === "number" && loyaltyObj.vndPerPoint > 0) {
             setLoyaltyVndPerPoint(loyaltyObj.vndPerPoint);
           }
+        }
+        if (Array.isArray(obj.rewardCatalog) && obj.rewardCatalog.length > 0) {
+          const parsedCatalog = obj.rewardCatalog
+            .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
+            .map((entry) => ({
+              id: typeof entry.id === "string" ? entry.id : "",
+              title: typeof entry.title === "string" ? entry.title : "",
+              description: typeof entry.description === "string" ? entry.description : "",
+              pointsCost: typeof entry.pointsCost === "number" ? entry.pointsCost : 0,
+              discountAmount: typeof entry.discountAmount === "number" ? entry.discountAmount : 0,
+              minOrderAmount: typeof entry.minOrderAmount === "number" ? entry.minOrderAmount : 0,
+              validDays: typeof entry.validDays === "number" ? entry.validDays : 90,
+            }))
+            .filter((entry) => entry.id && entry.pointsCost > 0);
+          if (parsedCatalog.length > 0) setRewardCatalog(parsedCatalog);
         }
         setLoyaltyLedger(parseLoyaltyLedgerPayload(obj.ledger));
         setLoyaltyLedgerError("");
@@ -2432,6 +2495,138 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                         icon={<CheckCircle2 className="w-4 h-4" />}
                       />
                     </div>
+
+                    <SectionCard
+                      title="Đổi điểm nhận mã giảm giá"
+                      description="Quy đổi điểm Nari Rewards thành mã ưu đãi riêng dùng ngay tại trang thanh toán (không hạ hạng thành viên)."
+                    >
+                      {redeemError && (
+                        <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+                          {redeemError}
+                        </div>
+                      )}
+                      {redeemedVoucher && (
+                        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-950">
+                          <div>
+                            <div className="font-bold">
+                              Đổi thành công: {redeemedVoucher.title}
+                            </div>
+                            <div className="mt-0.5 text-emerald-800">
+                              Mã ưu đãi của bạn:{" "}
+                              <code className="rounded bg-white px-2 py-0.5 font-mono font-bold text-[#3d2e24]">
+                                {redeemedVoucher.code}
+                              </code>{" "}
+                              (Đơn tối thiểu {money(redeemedVoucher.minOrderAmount)})
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyVoucherCode(redeemedVoucher.code)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#3d2e24] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#523d30]"
+                          >
+                            {copiedVoucherCode === redeemedVoucher.code ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" /> Đã sao chép
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" /> Sao chép mã
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        {rewardCatalog.map((reward) => {
+                          const canAfford = loyalty.points >= reward.pointsCost;
+                          const isBusy = redeemingRewardId === reward.id;
+                          return (
+                            <div
+                              key={reward.id}
+                              className="flex flex-col justify-between rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/60 p-4"
+                            >
+                              <div>
+                                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#3d2e24] px-2.5 py-0.5 text-[11px] font-bold text-[#faf5f0]">
+                                  <Tag className="h-3 w-3 text-[#e2b08d]" />
+                                  {reward.pointsCost.toLocaleString("vi-VN")} điểm
+                                </div>
+                                <div className="mt-2 text-sm font-bold text-[#1e1b18]">
+                                  {reward.title}
+                                </div>
+                                <p className="mt-1 text-xs leading-relaxed text-[#6e5a4f]">
+                                  {reward.description}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!canAfford || redeemingRewardId !== null}
+                                onClick={async () => {
+                                  setRedeemError("");
+                                  setRedeemingRewardId(reward.id);
+                                  try {
+                                    const res = await fetch("/api/customer/loyalty", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        action: "redeem",
+                                        rewardId: reward.id,
+                                        idempotencyKey: crypto.randomUUID(),
+                                      }),
+                                    });
+                                    const json = (await res.json().catch(() => null)) as {
+                                      ok?: boolean;
+                                      error?: string;
+                                      redemption?: {
+                                        voucherCode: string;
+                                        voucherTitle: string;
+                                        discountAmount: number;
+                                        minOrderAmount: number;
+                                        expiresAt: string;
+                                        remainingPoints: number;
+                                        ledgerEntry: LoyaltyLedgerItem;
+                                      };
+                                    } | null;
+                                    if (!res.ok || !json?.ok || !json.redemption) {
+                                      setRedeemError(json?.error || "Chưa thể đổi điểm lúc này.");
+                                      return;
+                                    }
+                                    setRedeemedVoucher({
+                                      code: json.redemption.voucherCode,
+                                      title: json.redemption.voucherTitle,
+                                      discountAmount: json.redemption.discountAmount,
+                                      minOrderAmount: json.redemption.minOrderAmount,
+                                      expiresAt: json.redemption.expiresAt,
+                                    });
+                                    setLoyalty((prev) => ({
+                                      ...prev,
+                                      points: json.redemption!.remainingPoints,
+                                    }));
+                                    if (json.redemption.ledgerEntry) {
+                                      setLoyaltyLedger((prev) => [json.redemption!.ledgerEntry, ...prev]);
+                                    }
+                                  } catch {
+                                    setRedeemError("Không thể kết nối máy chủ đổi điểm.");
+                                  } finally {
+                                    setRedeemingRewardId(null);
+                                  }
+                                }}
+                                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#b86b4b] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#9c573b] disabled:cursor-not-allowed disabled:bg-[#d4beaa] disabled:text-[#6e5a4f]"
+                              >
+                                {isBusy ? (
+                                  <>
+                                    <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Đang đổi...
+                                  </>
+                                ) : canAfford ? (
+                                  "Đổi ngay"
+                                ) : (
+                                  `Thiếu ${(reward.pointsCost - loyalty.points).toLocaleString("vi-VN")} điểm`
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </SectionCard>
 
                     <SectionCard
                       title="Lịch sử giao dịch điểm thưởng"

@@ -288,7 +288,8 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const updated = await advancePostgresAdminOrderStatus(getPostgresDatabase(), {
+    const db = getPostgresDatabase();
+    const updated = await advancePostgresAdminOrderStatus(db, {
       orderId,
       toStatus: status,
       expectedVersion,
@@ -296,6 +297,36 @@ export async function PATCH(request: NextRequest) {
       scopedBranchId,
       note,
     });
+
+    const emailEventType =
+      status === "confirmed"
+        ? "order_confirmed"
+        : status === "shipping"
+          ? "order_shipping"
+          : status === "delivered"
+            ? "order_delivered"
+            : status === "cancelled"
+              ? "order_cancelled"
+              : null;
+
+    if (emailEventType) {
+      import("@/lib/server/notification-service")
+        .then(async ({ resolveCustomerNotificationEmail, sendOrderLifecycleNotification }) => {
+          const recipientEmail = await resolveCustomerNotificationEmail(db, { orderId: updated.id });
+          if (!recipientEmail) return;
+          await sendOrderLifecycleNotification({
+            type: emailEventType,
+            recipientEmail,
+            recipientName: updated.customerName,
+            orderCode: updated.orderCode,
+            totalAmount: updated.total,
+            statusLabel: updated.statusLabel,
+            trackingCode: updated.trackingCode || undefined,
+            note,
+          });
+        })
+        .catch(() => {});
+    }
 
     return sessionResponse(access.template, {
       ok: true,

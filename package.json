@@ -31,6 +31,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --test test/*.mjs test/*.cjs",
     "typecheck": "tsc --noEmit --incremental false",
     "check": "npm run lint && npm run typecheck && npm run build",
     "ops:doctor": "node scripts/ops-cli.mjs doctor",

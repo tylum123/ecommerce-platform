@@ -411,25 +411,85 @@ async function resolveMerchantProducts(
     bySlug.set(String(row.slug), row);
   }
 
-  const byProductId = new Map<string, ResolvedProductLine>();
-  for (const item of items) {
-    let matched: Record<string, unknown> | undefined;
-    if (item.sku) {
-      matched = bySku.get(item.sku);
-      if (matched && item.slug && String(matched.slug) !== item.slug) {
-        matched = undefined;
+  // Also resolve active product variants when callers submit a variant SKU.
+  // Check to_regclass first so missing optional table never aborts an active PostgreSQL transaction (25P02).
+  const variantBySku = new Map<string, Record<string, unknown>>();
+  if (skus.length > 0) {
+    const regRes = await conn.query(
+      `SELECT to_regclass('nari_catalog.product_variants') IS NOT NULL AS has_variants`,
+    );
+    if (regRes.rows[0]?.has_variants === true) {
+      const variantResult = await conn.query(
+        `SELECT v.sku AS variant_sku,
+                v.variant_label,
+                v.price AS variant_price,
+                p.id AS product_id,
+                p.slug AS product_slug,
+                p.name AS product_name
+         FROM nari_catalog.product_variants v
+         JOIN nari_catalog.products p ON p.id = v.product_id
+         WHERE v.is_active = true
+           AND p.hidden_at IS NULL
+           AND NOT p.is_demo
+           AND (
+             p.source_id IS NULL
+             OR EXISTS (
+               SELECT 1
+               FROM nari_catalog.sources s
+               WHERE s.id = p.source_id
+                 AND s.verification_state = 'merchant'
+             )
+           )
+           AND v.sku = ANY($1::text[])
+         ORDER BY v.sku ASC`,
+        [skus],
+      );
+      for (const row of variantResult.rows) {
+        variantBySku.set(String(row.variant_sku), row);
       }
-    } else if (item.slug) {
-      matched = bySlug.get(item.slug);
+    }
+  }
+
+  const byLineKey = new Map<string, ResolvedProductLine>();
+  for (const item of items) {
+    let resolvedProductId = "";
+    let resolvedSku = "";
+    let resolvedName = "";
+    let resolvedUnitPrice = 0;
+
+    if (item.sku && variantBySku.has(item.sku)) {
+      const variantRow = variantBySku.get(item.sku)!;
+      if (item.slug && String(variantRow.product_slug) !== item.slug) {
+        throw new OrderInputError("ORDER_PRODUCT_NOT_FOUND", 404);
+      }
+      resolvedProductId = String(variantRow.product_id);
+      resolvedSku = String(variantRow.variant_sku);
+      const label = String(variantRow.variant_label ?? "").trim();
+      resolvedName = label ? `${String(variantRow.product_name)} (${label})` : String(variantRow.product_name);
+      resolvedUnitPrice = asSafeInt(variantRow.variant_price, "price");
+    } else {
+      let matched: Record<string, unknown> | undefined;
+      if (item.sku) {
+        matched = bySku.get(item.sku);
+        if (matched && item.slug && String(matched.slug) !== item.slug) {
+          matched = undefined;
+        }
+      } else if (item.slug) {
+        matched = bySlug.get(item.slug);
+      }
+
+      if (!matched) {
+        throw new OrderInputError("ORDER_PRODUCT_NOT_FOUND", 404);
+      }
+
+      resolvedProductId = String(matched.id);
+      resolvedSku = String(matched.sku);
+      resolvedName = String(matched.name);
+      resolvedUnitPrice = asSafeInt(matched.price, "price");
     }
 
-    if (!matched) {
-      throw new OrderInputError("ORDER_PRODUCT_NOT_FOUND", 404);
-    }
-
-    const productId = String(matched.id);
-    const unitPrice = asSafeInt(matched.price, "price");
-    const existing = byProductId.get(productId);
+    const lineKey = `${resolvedProductId}::${resolvedSku}`;
+    const existing = byLineKey.get(lineKey);
     if (existing) {
       const nextQuantity = existing.quantity + item.quantity;
       if (nextQuantity > 99) {
@@ -438,18 +498,18 @@ async function resolveMerchantProducts(
       existing.quantity = nextQuantity;
       existing.lineTotal = existing.unitPrice * nextQuantity;
     } else {
-      byProductId.set(productId, {
-        productId,
-        sku: String(matched.sku),
-        name: String(matched.name),
-        unitPrice,
+      byLineKey.set(lineKey, {
+        productId: resolvedProductId,
+        sku: resolvedSku,
+        name: resolvedName,
+        unitPrice: resolvedUnitPrice,
         quantity: item.quantity,
-        lineTotal: unitPrice * item.quantity,
+        lineTotal: resolvedUnitPrice * item.quantity,
       });
     }
   }
 
-  return [...byProductId.values()].sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
+  return [...byLineKey.values()].sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
 }
 
 async function reserveBranchInventory(
@@ -483,11 +543,13 @@ async function reserveBranchInventory(
     throw new OrderInputError("ORDER_BRANCH_NOT_FOUND", 404);
   }
 
-  // Acquire locks in canonical product_id ASC order to avoid deadlocks under concurrent orders.
-  const linesByProductId = [...params.lines].sort((a, b) =>
-    a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0,
-  );
-  const productIds = linesByProductId.map((line) => line.productId);
+  // Aggregate quantities per product_id (supports multiple variants of the same product)
+  // and acquire locks in canonical product_id ASC order to avoid deadlocks under concurrent orders.
+  const qtyByProductId = new Map<string, number>();
+  for (const line of params.lines) {
+    qtyByProductId.set(line.productId, (qtyByProductId.get(line.productId) ?? 0) + line.quantity);
+  }
+  const productIds = [...qtyByProductId.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   const balanceRes = await conn.query(
     `SELECT product_id, total_stock, reserved_stock
@@ -506,18 +568,20 @@ async function reserveBranchInventory(
     });
   }
 
-  for (const line of linesByProductId) {
-    const balance = balances.get(line.productId);
+  for (const productId of productIds) {
+    const qty = qtyByProductId.get(productId)!;
+    const balance = balances.get(productId);
     const available = balance ? balance.totalStock - balance.reservedStock : 0;
-    if (!balance || available < line.quantity) {
+    if (!balance || available < qty) {
       throw new OrderInputError("ORDER_INSUFFICIENT_STOCK", 409);
     }
   }
 
-  for (const line of linesByProductId) {
-    const balance = balances.get(line.productId)!;
+  for (const productId of productIds) {
+    const qty = qtyByProductId.get(productId)!;
+    const balance = balances.get(productId)!;
     const previousStock = balance.totalStock - balance.reservedStock;
-    const delta = -line.quantity;
+    const delta = -qty;
     const newStock = previousStock + delta;
 
     const updated = await conn.query(
@@ -528,7 +592,7 @@ async function reserveBranchInventory(
          AND product_id = $2
          AND (total_stock - reserved_stock) >= $3
        RETURNING product_id`,
-      [params.branchId, line.productId, line.quantity],
+      [params.branchId, productId, qty],
     );
     if (updated.rows.length === 0) {
       throw new OrderInputError("ORDER_INSUFFICIENT_STOCK", 409);
@@ -542,13 +606,13 @@ async function reserveBranchInventory(
       [
         randomUUID(),
         params.branchId,
-        line.productId,
+        productId,
         delta,
         previousStock,
         newStock,
         `order_reserve:${params.orderCode}`,
         params.actorId,
-        `order:${params.idempotencyKey}:reserve:${line.productId}`,
+        `order:${params.idempotencyKey}:reserve:${productId}`,
       ],
     );
   }

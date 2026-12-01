@@ -269,6 +269,25 @@ export async function POST(request: NextRequest) {
         userId: verifiedUserId,
       });
 
+      import("@/lib/server/notification-service")
+        .then(async ({ resolveCustomerNotificationEmail, sendOrderLifecycleNotification }) => {
+          const recipientEmail = await resolveCustomerNotificationEmail(db, {
+            userId: verifiedUserId,
+            orderId: claim.orderId,
+          });
+          if (!recipientEmail) return;
+          await sendOrderLifecycleNotification({
+            type: "warranty_submitted",
+            recipientEmail,
+            recipientName: claim.customerName,
+            orderCode: claim.orderCode,
+            claimCode: claim.claimCode,
+            statusLabel: "Đã tiếp nhận yêu cầu",
+            note: claim.reason,
+          });
+        })
+        .catch(() => {});
+
       return NextResponse.json(
         { ok: true, success: true, claimCode: claim.claimCode, claim },
         { status: 201, headers: NO_STORE_HEADERS },
@@ -368,12 +387,33 @@ export async function PATCH(request: NextRequest) {
     const resolutionNote = typeof body.resolutionNote === "string" ? body.resolutionNote : "";
 
     try {
-      const claim = await updateAdminWarrantyClaim(getPostgresDatabase(), {
+      const db = getPostgresDatabase();
+      const claim = await updateAdminWarrantyClaim(db, {
         id,
         status,
         resolutionNote,
         actorId: access.user.id,
       });
+
+      import("@/lib/server/notification-service")
+        .then(async ({ resolveCustomerNotificationEmail, sendOrderLifecycleNotification }) => {
+          const recipientEmail = await resolveCustomerNotificationEmail(db, {
+            userId: claim.userId,
+            orderId: claim.orderId,
+          });
+          if (!recipientEmail) return;
+          await sendOrderLifecycleNotification({
+            type: "warranty_updated",
+            recipientEmail,
+            recipientName: claim.customerName,
+            orderCode: claim.orderCode,
+            claimCode: claim.claimCode,
+            statusLabel: claim.status,
+            note: claim.resolutionNote || undefined,
+          });
+        })
+        .catch(() => {});
+
       return sessionResponse(access.template, { ok: true, success: true, claim }, 200);
     } catch (error) {
       if (error instanceof WarrantyServiceError) {

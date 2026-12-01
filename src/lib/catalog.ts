@@ -1,4 +1,4 @@
-import { getStaticCatalogOverrides, type LiveProductOverride, type LiveCatalogOverridesState } from "@/lib/live-catalog";
+import { getStaticCatalogOverrides, type LiveProductOverride, type LiveProductVariant, type LiveCatalogOverridesState } from "@/lib/live-catalog";
 
 export const categories = [
   ["Chăm Sóc Da Mặt", "cham-soc-da-mat-c4.html"],
@@ -58,6 +58,7 @@ export interface Product {
   reviewCount?: number;
   sold?: number;
   description?: string;
+  variants?: LiveProductVariant[];
   isSample?: boolean;
 }
 
@@ -109,6 +110,7 @@ function mapOverrideToProduct(ov: LiveProductOverride, source?: "postgres"): Pro
     reviewCount: ov.reviewCount,
     sold: ov.sold,
     description: ov.description,
+    variants: ov.variants,
   };
 }
 

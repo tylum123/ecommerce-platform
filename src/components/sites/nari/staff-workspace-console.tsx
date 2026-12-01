@@ -26,6 +26,7 @@ import type {
 } from "@/lib/erp-types";
 import type { StaffWorkspace } from "@/lib/staff-workspaces";
 import { SectionCard, StatusBadge } from "@/components/sites/nari/portal/portal-ui";
+import { AdminReviewsPanel } from "@/components/sites/nari/admin-reviews-panel";
 
 function escapeHtml(input: string): string {
   return input
@@ -373,6 +374,7 @@ export function StaffWorkspaceConsole({
         : [
             { id: "primary" as const, label: `Tra cứu & hỗ trợ đơn (${orders.length})`, icon: ClipboardList },
             { id: "secondary" as const, label: `Hồ sơ khách hàng (${customers.length})`, icon: Users },
+            { id: "tertiary" as const, label: "Đánh giá & Hỏi đáp", icon: MessageSquarePlus },
           ];
 
   return (
@@ -741,6 +743,8 @@ export function StaffWorkspaceConsole({
             </tbody>
           </table>
         </div>
+      ) : activeSubTab === "tertiary" && workspace.slug === "cskh" ? (
+        <AdminReviewsPanel />
       ) : workspace.slug === "kho" ? (
         <div className="space-y-2">
           {auditLogs.slice(0, 30).map((log) => (

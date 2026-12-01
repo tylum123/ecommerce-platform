@@ -390,12 +390,33 @@ export async function PATCH(request: NextRequest) {
     }
 
     try {
-      const order = await cancelPostgresOrder(getPostgresDatabase(), {
+      const db = getPostgresDatabase();
+      const order = await cancelPostgresOrder(db, {
         orderCode,
         userId: verifiedUserId,
         phone: phone || null,
         reason,
       });
+
+      import("@/lib/server/notification-service")
+        .then(async ({ resolveCustomerNotificationEmail, sendOrderLifecycleNotification }) => {
+          const recipientEmail = await resolveCustomerNotificationEmail(db, {
+            userId: order.userId,
+            orderId: order.id,
+          });
+          if (!recipientEmail) return;
+          await sendOrderLifecycleNotification({
+            type: "order_cancelled",
+            recipientEmail,
+            recipientName: order.recipientName,
+            orderCode: order.orderCode,
+            totalAmount: order.totalAmount,
+            statusLabel: "Đã hủy",
+            note: reason,
+          });
+        })
+        .catch(() => {});
+
       return NextResponse.json({ ok: true, success: true, order }, { status: 200 });
     } catch (error) {
       if (error instanceof OrderInputError) {

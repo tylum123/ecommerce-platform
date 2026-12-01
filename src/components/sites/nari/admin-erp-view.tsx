@@ -66,6 +66,7 @@ import {
 import { printPackingSlip } from "@/components/sites/nari/staff-workspace-console";
 import { AdminVouchersPanel } from "@/components/sites/nari/admin-vouchers-panel";
 import { AdminAnalyticsRmaPanel } from "@/components/sites/nari/admin-analytics-rma-panel";
+import { AdminReviewsPanel } from "@/components/sites/nari/admin-reviews-panel";
 import { cn } from "@/lib/utils";
 
 type ErpTab =
@@ -76,6 +77,7 @@ type ErpTab =
   | "inventory"
   | "vouchers"
   | "analytics_rma"
+  | "reviews"
   | "mcp_seo";
 
 function parseInitialTab(): ErpTab {
@@ -97,6 +99,9 @@ function parseInitialTab(): ErpTab {
     case "rma":
     case "analytics_rma":
       return "analytics_rma";
+    case "reviews":
+    case "feedback":
+      return "reviews";
     case "mcp":
     case "mcp_seo":
       return "mcp_seo";
@@ -254,6 +259,7 @@ export function AdminErpView({
   const canReadAnalytics = hasPerm("reports:branch");
   const canManageWarranty = hasPerm("warranty:manage");
   const canManagePromotions = hasPerm("promotions:manage");
+  const canModerateReviews = hasPerm("orders:support");
 
   const isTabAllowed = useCallback(
     (tab: ErpTab) => {
@@ -272,6 +278,8 @@ export function AdminErpView({
           return canReadOrders || canManagePromotions;
         case "analytics_rma":
           return canReadAnalytics || canManageWarranty;
+        case "reviews":
+          return canModerateReviews;
         case "mcp_seo":
           return isAdmin;
         default:
@@ -281,6 +289,7 @@ export function AdminErpView({
     [
       canManagePromotions,
       canManageWarranty,
+      canModerateReviews,
       canReadAnalytics,
       canReadInventory,
       canReadOrders,
@@ -1176,6 +1185,15 @@ export function AdminErpView({
         onSelect: () => selectTab("analytics_rma"),
       });
     }
+    if (canModerateReviews) {
+      opsItems.push({
+        id: "reviews",
+        label: "Đánh giá & Hỏi đáp",
+        icon: "support",
+        active: effectiveTab === "reviews",
+        onSelect: () => selectTab("reviews"),
+      });
+    }
 
     const orgItems: BackofficeNavGroup["items"] = [];
     if (canReadUsers) {
@@ -1225,6 +1243,7 @@ export function AdminErpView({
   }, [
     canManagePromotions,
     canManageWarranty,
+    canModerateReviews,
     canReadAnalytics,
     canReadInventory,
     canReadOrders,
@@ -2763,6 +2782,11 @@ export function AdminErpView({
           canManageWarranty={canManageWarranty}
         />
       )}
+
+      {/* =================================================================== */}
+      {/* TAB: KIỂM DUYỆT ĐÁNH GIÁ & HỎI ĐÁP                                  */}
+      {/* =================================================================== */}
+      {effectiveTab === "reviews" && canModerateReviews && <AdminReviewsPanel />}
 
       {/* =================================================================== */}
       {/* MODAL: THÊM KHÁCH HÀNG MỚI                                          */}

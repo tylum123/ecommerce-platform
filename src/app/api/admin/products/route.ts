@@ -24,7 +24,7 @@ async function handle(request: NextRequest) {
     const code = error instanceof Error ? error.message : "";
     const sqlCode = error && typeof error === "object" && "code" in error ? error.code : "";
     const conflict = code === "CATALOG_EDIT_CONFLICT" || sqlCode === "23505";
-    const validation = error instanceof CatalogInputError || /^CATALOG_(PRODUCT|IMAGES|SPECS|URL|BANNERS|INTEGER).*INVALID$/.test(code) || sqlCode === "23503" || sqlCode === "23514";
+    const validation = error instanceof CatalogInputError || /^CATALOG_(PRODUCT|IMAGES|SPECS|VARIANTS|URL|BANNERS|INTEGER).*INVALID$/.test(code) || sqlCode === "23503" || sqlCode === "23514";
     const status = error instanceof CatalogInputError ? error.status : conflict ? 409 : validation ? 400 : 503;
     return sessionResponse(access.template, { ok: false, code: conflict ? "CATALOG_EDIT_CONFLICT" : status === 503 ? "CATALOG_UNAVAILABLE" : "INVALID_INPUT", error: status === 409 ? "Sản phẩm đã thay đổi hoặc SKU/đường dẫn đã tồn tại. Tải lại danh mục trước khi sửa tiếp." : status === 503 ? "Không thể lưu hoặc tải danh mục. Vui lòng thử lại." : "Dữ liệu không hợp lệ. Kiểm tra các trường đã nhập." }, status);
   }

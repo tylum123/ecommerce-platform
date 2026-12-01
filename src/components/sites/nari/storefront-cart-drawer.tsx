@@ -12,6 +12,7 @@ import {
   syncCachedImageRef,
 } from "@/lib/smooth-image";
 import {
+  cartItemKey,
   FREE_SHIPPING_THRESHOLD,
   NARI_CART_DRAWER_OPEN_EVENT,
   NARI_CART_TOAST_EVENT,
@@ -21,12 +22,21 @@ import {
   type CartToastDetail,
 } from "@/lib/cart";
 
+interface DrawerProductVariantSummary {
+  sku: string;
+  variantLabel: string;
+  price: number;
+  imageUrl?: string;
+  isActive: boolean;
+}
+
 interface DrawerProductSummary {
   slug: string;
   name: string;
   brand: string;
   price: number;
   image?: string;
+  variants?: DrawerProductVariantSummary[];
 }
 
 const MAX_SLUGS_PER_REQUEST = 50;
@@ -56,12 +66,25 @@ async function fetchSlugChunk(chunk: readonly string[]): Promise<void> {
         if (!raw || typeof raw !== "object") continue;
         const item = raw as Record<string, unknown>;
         if (typeof item.slug !== "string" || typeof item.name !== "string") continue;
+        const parsedVariants: DrawerProductVariantSummary[] = Array.isArray(item.variants)
+          ? item.variants
+              .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === "object"))
+              .map((v) => ({
+                sku: typeof v.sku === "string" ? v.sku : "",
+                variantLabel: typeof v.variantLabel === "string" ? v.variantLabel : "",
+                price: typeof v.price === "number" ? v.price : 0,
+                imageUrl: typeof v.imageUrl === "string" ? v.imageUrl : undefined,
+                isActive: v.isActive !== false,
+              }))
+              .filter((v) => v.sku.length > 0)
+          : [];
         cachedProductsBySlug[item.slug] = {
           slug: item.slug,
           name: item.name,
           brand: typeof item.brand === "string" ? item.brand : "Nari Home",
           price: typeof item.price === "number" ? item.price : 0,
           image: typeof item.image === "string" ? item.image : undefined,
+          variants: parsedVariants.length > 0 ? parsedVariants : undefined,
         };
       }
       for (const slug of chunk) {
@@ -207,10 +230,25 @@ export function StorefrontCartDrawer() {
 
   const resolvedRows = useMemo(
     () =>
-      items.map((item) => ({
-        ...item,
-        product: catalogMap[item.slug] ?? fallbackProductLabel(item.slug),
-      })),
+      items.map((item) => {
+        const baseProduct = catalogMap[item.slug] ?? fallbackProductLabel(item.slug);
+        const matchedVariant = item.variantSku
+          ? (baseProduct.variants || []).find(
+              (v) => v.isActive && v.sku.toLowerCase() === item.variantSku!.toLowerCase(),
+            )
+          : undefined;
+        const displayLabel = matchedVariant?.variantLabel || item.variantLabel;
+        return {
+          ...item,
+          rowKey: cartItemKey(item),
+          product: {
+            ...baseProduct,
+            name: displayLabel ? `${baseProduct.name} (${displayLabel})` : baseProduct.name,
+            price: matchedVariant ? matchedVariant.price : baseProduct.price,
+            image: matchedVariant?.imageUrl || baseProduct.image,
+          },
+        };
+      }),
     [items, catalogMap],
   );
 
@@ -228,12 +266,12 @@ export function StorefrontCartDrawer() {
     Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100),
   );
 
-  const updateItemQuantity = (slug: string, nextQuantity: number) => {
+  const updateItemQuantity = (rowKey: string, nextQuantity: number) => {
     const next =
       nextQuantity < 1
-        ? items.filter((entry) => entry.slug !== slug)
+        ? items.filter((entry) => cartItemKey(entry) !== rowKey)
         : items.map((entry) =>
-            entry.slug === slug ? { ...entry, quantity: nextQuantity } : entry,
+            cartItemKey(entry) === rowKey ? { ...entry, quantity: nextQuantity } : entry,
           );
     saveCart(next);
   };
@@ -366,9 +404,9 @@ export function StorefrontCartDrawer() {
                 </div>
               ) : (
                 <ul className="space-y-3">
-                  {resolvedRows.map(({ slug, quantity, product }) => (
+                  {resolvedRows.map(({ rowKey, slug, quantity, product }) => (
                     <li
-                      key={slug}
+                      key={rowKey}
                       className="flex gap-3 rounded-lg border border-[#ebd6c4] bg-white p-3"
                     >
                       <Link
@@ -414,7 +452,7 @@ export function StorefrontCartDrawer() {
                               <button
                                 type="button"
                                 aria-label={`Giảm số lượng ${product.name}`}
-                                onClick={() => updateItemQuantity(slug, quantity - 1)}
+                                onClick={() => updateItemQuantity(rowKey, quantity - 1)}
                                 className="px-2 py-0.5 text-xs font-bold text-[#3d2e24] hover:bg-[#efe2d4]"
                               >
                                 −
@@ -425,7 +463,7 @@ export function StorefrontCartDrawer() {
                               <button
                                 type="button"
                                 aria-label={`Tăng số lượng ${product.name}`}
-                                onClick={() => updateItemQuantity(slug, quantity + 1)}
+                                onClick={() => updateItemQuantity(rowKey, quantity + 1)}
                                 className="px-2 py-0.5 text-xs font-bold text-[#3d2e24] hover:bg-[#efe2d4]"
                               >
                                 +
@@ -434,7 +472,7 @@ export function StorefrontCartDrawer() {
                             <button
                               type="button"
                               aria-label={`Xóa ${product.name}`}
-                              onClick={() => updateItemQuantity(slug, 0)}
+                              onClick={() => updateItemQuantity(rowKey, 0)}
                               className="p-1 text-[#9e8c80] hover:text-red-600"
                             >
                               <Trash2 size={14} />

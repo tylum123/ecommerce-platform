@@ -1,4 +1,6 @@
 import { readStorefrontCatalog } from "@/lib/server/live-catalog-store";
+import { getPostgresDatabase, hasPostgresDatabaseConfig } from "@/lib/server/postgres-database";
+import { enrichCatalogWithPostgresBestsellerCounts } from "@/lib/server/postgres-bestsellers-service";
 import { NextResponse } from "next/server";
 import {
   getBestsellersSnapshot,
@@ -19,7 +21,12 @@ export async function GET(request: Request) {
     const pageParam = searchParams.get("page");
     const limitParam = searchParams.get("limit");
 
-    const liveCatalog = await readStorefrontCatalog();
+    const baseCatalog = await readStorefrontCatalog();
+    const enriched =
+      baseCatalog.source === "postgres" && hasPostgresDatabaseConfig()
+        ? await enrichCatalogWithPostgresBestsellerCounts(getPostgresDatabase(), baseCatalog)
+        : { catalog: baseCatalog, hasOrderSalesData: false };
+    const liveCatalog = enriched.catalog;
     const allBestsellers = getBestsellersSnapshot(liveCatalog);
     const categories = getDealCategories(liveCatalog);
 
@@ -49,7 +56,8 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      source: liveCatalog.source === "postgres" ? "postgres-ranking-not-migrated" : "snapshot-2026-11-13-with-catalog-overrides",
+      source: liveCatalog.source === "postgres" ? "postgres" : "snapshot-2026-11-13-with-catalog-overrides",
+      hasOrderSalesData: enriched.hasOrderSalesData,
       categories,
       data: {
         items,

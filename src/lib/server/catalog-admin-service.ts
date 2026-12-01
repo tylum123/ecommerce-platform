@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { LiveBannerItem, LiveCatalogOverridesState, ManagedCatalogProduct } from "@/lib/live-catalog";
+import type { LiveBannerItem, LiveCatalogOverridesState, LiveProductVariant, ManagedCatalogProduct } from "@/lib/live-catalog";
 import { createPostgresCatalogReference, readPostgresCatalog, type CatalogSqlDatabase } from "@/lib/server/postgres-catalog-repository";
 import { createPostgresCatalogService } from "@/lib/server/postgres-catalog-service";
 
@@ -92,6 +92,35 @@ export function createCatalogAdminService(database: CatalogSqlDatabase) {
       const old = money(body.old);
       if (old < price) throw new CatalogInputError("INVALID_PRICE");
       if (!Array.isArray(body.images) || body.images.length > 30 || !Array.isArray(body.specs) || body.specs.length > 100) throw new CatalogInputError("INVALID_MEDIA_OR_SPECS");
+      let variants: LiveProductVariant[] | undefined;
+      if (body.variants !== undefined) {
+        if (!Array.isArray(body.variants) || body.variants.length > 30) {
+          throw new CatalogInputError("INVALID_VARIANTS");
+        }
+        variants = body.variants.map((value, index) => {
+          const entry = object(value);
+          const vSku = text(entry.sku, 80, true);
+          if (!/^[A-Za-z0-9_-]{1,80}$/.test(vSku)) throw new CatalogInputError("INVALID_VARIANT_SKU");
+          const vLabel = text(entry.variantLabel, 120, true);
+          const vOptionType = text(entry.optionType, 60) || "Dung tích";
+          const vPrice = money(entry.price);
+          const vOld = entry.old === undefined ? vPrice : money(entry.old);
+          if (vOld < vPrice) throw new CatalogInputError("INVALID_VARIANT_PRICE");
+          const vId = text(entry.id, 120) || randomUUID();
+          const vImageUrl = text(entry.imageUrl, 2048);
+          return {
+            id: vId,
+            sku: vSku,
+            variantLabel: vLabel,
+            optionType: vOptionType,
+            price: vPrice,
+            old: vOld,
+            imageUrl: vImageUrl || undefined,
+            sortOrder: typeof entry.sortOrder === "number" && Number.isSafeInteger(entry.sortOrder) && entry.sortOrder >= 0 ? entry.sortOrder : index,
+            isActive: entry.isActive !== false,
+          } satisfies LiveProductVariant;
+        });
+      }
       const product: ManagedCatalogProduct = {
         id: existing?.id || randomUUID(), sku, slug, name, brandId, categoryId, brand: String(brand.label), category: String(category.slug),
         price, old, sale: old ? Math.round((old - price) / old * 100) : 0,
@@ -99,6 +128,7 @@ export function createCatalogAdminService(database: CatalogSqlDatabase) {
         englishName: text(body.englishName, 300), description: text(body.description, 20000),
         overviewHtml: text(body.overviewHtml, 100000), ingredientsHtml: text(body.ingredientsHtml, 100000), usageHtml: text(body.usageHtml, 100000),
         specs: body.specs.map(value => { const spec = object(value); return { label: text(spec.label, 300, true), value: text(spec.value, 2000, true) }; }),
+        ...(variants !== undefined ? { variants } : {}),
         updatedAt: "", isDeleted: existing?.isDeleted || false,
       };
       await service.upsert(product, { brandId, categoryId, expectedUpdatedAt: existing ? version(body.expectedUpdatedAt) : undefined });

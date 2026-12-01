@@ -6,7 +6,7 @@ import Image from "next/image";
 import { ShoppingCart, ChevronLeft, Trash2, Truck } from "lucide-react";
 import { money, findCatalogProduct } from "@/lib/catalog";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
-import { FREE_SHIPPING_THRESHOLD, readCart, saveCart } from "@/lib/cart";
+import { cartItemKey, FREE_SHIPPING_THRESHOLD, readCart, saveCart } from "@/lib/cart";
 import { calculateShippingFee } from "@/lib/shipping-policy";
 import { getNewArrivals } from "@/lib/new-arrivals";
 import { Footer } from "@/components/sites/nari/footer";
@@ -45,15 +45,24 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
     if (liveCatalog?.deletedSlugs.includes(item.slug)) return [];
     const catalogItem = findCatalogProduct(item.slug, liveCatalog);
     if (catalogItem) {
+      const matchedVariant = item.variantSku
+        ? (catalogItem.variants || []).find(
+            (v) => v.isActive && v.sku.toLowerCase() === item.variantSku!.toLowerCase(),
+          )
+        : undefined;
       return [
         {
           ...item,
           product: {
             slug: catalogItem.slug,
             brand: catalogItem.brand,
-            name: catalogItem.name,
-            price: catalogItem.price,
-            image: catalogItem.image,
+            name: matchedVariant
+              ? `${catalogItem.name} (${matchedVariant.variantLabel})`
+              : item.variantLabel
+                ? `${catalogItem.name} (${item.variantLabel})`
+                : catalogItem.name,
+            price: matchedVariant ? matchedVariant.price : catalogItem.price,
+            image: matchedVariant?.imageUrl || catalogItem.image,
           },
         },
       ];
@@ -99,11 +108,11 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
   const shippingFee = rows.length > 0 && total > 0 ? calculateShippingFee(total, "NariNow 2H") : 0;
   const grandTotal = total + shippingFee;
 
-  const update = (slug: string, quantity: number) => {
+  const update = (rowKey: string, quantity: number) => {
     const next =
       quantity < 1
-        ? items.filter(x => x.slug !== slug)
-        : items.map(x => (x.slug === slug ? { ...x, quantity } : x));
+        ? items.filter(x => cartItemKey(x) !== rowKey)
+        : items.map(x => (cartItemKey(x) === rowKey ? { ...x, quantity } : x));
     saveCart(next);
   };
 
@@ -147,8 +156,11 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
                       <span>Số lượng</span>
                       <span>Thành tiền</span>
                     </div>
-                    {rows.map(({ product, quantity }) => (
-                      <div className="cart-row" key={product.slug}>
+                    {rows.map((row) => {
+                      const { product, quantity } = row;
+                      const rowKey = cartItemKey(row);
+                      return (
+                      <div className="cart-row" key={rowKey}>
                         <Link href={`/san-pham/${product.slug}`} className="cart-item">
                           <div className="cart-thumb">
                             {product.image ? (
@@ -192,7 +204,7 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
                           <button
                             type="button"
                             aria-label="Giảm số lượng"
-                            onClick={() => update(product.slug, quantity - 1)}
+                            onClick={() => update(rowKey, quantity - 1)}
                           >
                             −
                           </button>
@@ -201,7 +213,7 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
                             type="button"
                             aria-label="Tăng số lượng"
                             disabled={product.unavailable}
-                            onClick={() => update(product.slug, quantity + 1)}
+                            onClick={() => update(rowKey, quantity + 1)}
                           >
                             +
                           </button>
@@ -211,12 +223,13 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
                           type="button"
                           className="cart-delete"
                           aria-label="Xóa sản phẩm"
-                          onClick={() => update(product.slug, 0)}
+                          onClick={() => update(rowKey, 0)}
                         >
                           <Trash2 size={16} />
                         </button>
                       </div>
-                    ))}
+                      );
+                    })}
                   </section>
 
                   <Link className="back-shopping" href="/">

@@ -1,4 +1,4 @@
-import type { LiveCatalogOverridesState, LiveProductOverride, ManagedCatalogProduct } from "@/lib/live-catalog";
+import type { LiveCatalogOverridesState, LiveProductOverride, LiveProductVariant, ManagedCatalogProduct } from "@/lib/live-catalog";
 
 /** A server-owned SQL connection. The caller supplies a real PostgreSQL driver;
  * browser Supabase clients and service keys must never implement this boundary.
@@ -64,6 +64,92 @@ export async function upsertPostgresProduct(
     await connection.query("DELETE FROM nari_catalog.product_specs WHERE product_id=$1", [product.id]);
     for (const [position,spec] of specs.entries()) {
       await connection.query("INSERT INTO nari_catalog.product_specs (product_id,sort_order,label,value) VALUES ($1,$2,$3,$4)", [product.id,position,spec.label,spec.value]);
+    }
+    if (product.variants !== undefined) {
+      const regRes = await connection.query(
+        "SELECT to_regclass('nari_catalog.product_variants') IS NOT NULL AS has_variants",
+      );
+      if (regRes.rows[0]?.has_variants === true) {
+        const normalizedVariants = product.variants.map((variant, position) => {
+          const vPrice = integer(variant.price);
+          const vOld = integer(variant.old);
+          const vSku = variant.sku.trim();
+          const vLabel = variant.variantLabel.trim();
+          const vOptionType = (variant.optionType || "Dung tích").trim();
+          const vImageUrl = variant.imageUrl?.trim() ? mediaUrl(variant.imageUrl.trim()) : "";
+          if (
+            vOld < vPrice ||
+            !vLabel ||
+            vLabel.length > 120 ||
+            !vOptionType ||
+            vOptionType.length > 60 ||
+            !/^[A-Za-z0-9_-]{1,80}$/.test(vSku)
+          ) {
+            throw new Error("CATALOG_VARIANTS_INVALID");
+          }
+          const vId = variant.id?.trim() || `${product.id}:variant:${vSku.toLowerCase()}`;
+          return {
+            id: vId,
+            sku: vSku,
+            variantLabel: vLabel,
+            optionType: vOptionType,
+            price: vPrice,
+            old: vOld,
+            imageUrl: vImageUrl,
+            sortOrder: Number.isSafeInteger(variant.sortOrder) && variant.sortOrder >= 0 ? variant.sortOrder : position,
+            isActive: variant.isActive !== false,
+          };
+        });
+        if (normalizedVariants.length > 30) throw new Error("CATALOG_VARIANTS_INVALID");
+        const seenSkus = new Set<string>();
+        for (const variant of normalizedVariants) {
+          const lower = variant.sku.toLowerCase();
+          if (seenSkus.has(lower)) throw new Error("CATALOG_VARIANTS_INVALID");
+          seenSkus.add(lower);
+        }
+        const keepIds = normalizedVariants.map((variant) => variant.id);
+        if (keepIds.length > 0) {
+          await connection.query(
+            "UPDATE nari_catalog.product_variants SET is_active = false WHERE product_id = $1 AND NOT (id = ANY($2::text[]))",
+            [product.id, keepIds],
+          );
+        } else {
+          await connection.query(
+            "UPDATE nari_catalog.product_variants SET is_active = false WHERE product_id = $1",
+            [product.id],
+          );
+        }
+        for (const variant of normalizedVariants) {
+          await connection.query(
+            `INSERT INTO nari_catalog.product_variants (
+               id, product_id, sku, variant_label, option_type, price, market_price, image_url, sort_order, is_active
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (id) DO UPDATE SET
+               sku = EXCLUDED.sku,
+               variant_label = EXCLUDED.variant_label,
+               option_type = EXCLUDED.option_type,
+               price = EXCLUDED.price,
+               market_price = EXCLUDED.market_price,
+               image_url = EXCLUDED.image_url,
+               sort_order = EXCLUDED.sort_order,
+               is_active = EXCLUDED.is_active
+             WHERE product_variants.product_id = EXCLUDED.product_id`,
+            [
+              variant.id,
+              product.id,
+              variant.sku,
+              variant.variantLabel,
+              variant.optionType,
+              variant.price,
+              variant.old,
+              variant.imageUrl,
+              variant.sortOrder,
+              variant.isActive,
+            ],
+          );
+        }
+      }
     }
   });
 }
@@ -199,6 +285,46 @@ export async function readPostgresCatalog(connection: CatalogSqlConnection, incl
     if (data.placement !== "hero" && data.placement !== "side") throw new Error("CATALOG_BANNER_INVALID");
     const key = data.placement === "hero" ? "heroSlides" : "sideBanners";
     state.banners[key].push({ id: text(data.id), src: text(data.image_url), href: text(data.target_url), alt: text(data.alt_text) });
+  }
+  const productIds = Object.values(state.products)
+    .map((item) => item.id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  if (productIds.length > 0) {
+    const regRes = await connection.query(
+      "SELECT to_regclass('nari_catalog.product_variants') IS NOT NULL AS has_variants",
+    );
+    if (regRes.rows[0]?.has_variants === true) {
+      const variantsRes = await connection.query(
+        `SELECT id, product_id, sku, variant_label, option_type, price, market_price, image_url, sort_order, is_active
+         FROM nari_catalog.product_variants
+         WHERE product_id = ANY($1::text[])
+           AND ($2::boolean OR is_active = true)
+         ORDER BY sort_order ASC, created_at ASC`,
+        [productIds, includeHidden],
+      );
+      const variantsByProductId = new Map<string, LiveProductVariant[]>();
+      for (const row of variantsRes.rows) {
+        const productId = text(row.product_id);
+        const list = variantsByProductId.get(productId) || [];
+        list.push({
+          id: text(row.id),
+          sku: text(row.sku),
+          variantLabel: text(row.variant_label),
+          optionType: typeof row.option_type === "string" && row.option_type.trim() ? row.option_type : "Dung tích",
+          price: integer(row.price),
+          old: integer(row.market_price),
+          imageUrl: typeof row.image_url === "string" && row.image_url.trim() ? row.image_url : undefined,
+          sortOrder: integer(row.sort_order),
+          isActive: row.is_active !== false,
+        });
+        variantsByProductId.set(productId, list);
+      }
+      for (const product of Object.values(state.products)) {
+        if (product.id && variantsByProductId.has(product.id)) {
+          product.variants = variantsByProductId.get(product.id);
+        }
+      }
+    }
   }
   return state;
 }

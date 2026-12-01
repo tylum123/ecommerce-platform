@@ -19,7 +19,12 @@ import {
   Loader2,
 } from "lucide-react";
 import { money, type Product } from "@/lib/catalog";
-import { NARI_CART_DRAWER_OPEN_EVENT, readCart } from "@/lib/cart";
+import {
+  NARI_CART_DRAWER_OPEN_EVENT,
+  readCart,
+  setCartServerSyncEnabled,
+  syncCartWithServerOnLogin,
+} from "@/lib/cart";
 import { NariHomeLogo } from "@/components/sites/nari/nari-home-logo";
 import { ModalLoadingOverlay } from "@/components/sites/nari/ui-skeletons";
 import { readLocation, formatLocationShort } from "@/lib/campaigns-location";
@@ -132,7 +137,16 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
     let version = 0;
     const refreshAuth = () => {
       const current = ++version;
-      void fetchSessionCapabilities().then(value => { if (active && current === version) setCapabilities(value); });
+      void fetchSessionCapabilities().then(value => {
+        if (active && current === version) {
+          setCapabilities(value);
+          if (value.authenticated) {
+            void syncCartWithServerOnLogin("authenticated");
+          } else {
+            setCartServerSyncEnabled(false);
+          }
+        }
+      });
     };
     refreshAuth();
     window.addEventListener(AUTH_CHANGE_EVENT, refreshAuth);

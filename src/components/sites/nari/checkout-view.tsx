@@ -55,6 +55,8 @@ const MANUAL_PROVINCE_VALUE = "__MANUAL__";
 export interface CheckoutRowItem {
   slug: string;
   quantity: number;
+  variantSku?: string;
+  variantLabel?: string;
   product: {
     slug: string;
     brand: string;
@@ -268,14 +270,23 @@ export function CheckoutView({
     if (liveCatalog?.deletedSlugs.includes(item.slug)) continue;
     const catalogItem = findCatalogProduct(item.slug, liveCatalog);
     if (catalogItem) {
+      const matchedVariant = item.variantSku
+        ? (catalogItem.variants || []).find(
+            (v) => v.isActive && v.sku.toLowerCase() === item.variantSku!.toLowerCase(),
+          )
+        : undefined;
       rows.push({
         ...item,
         product: {
           slug: catalogItem.slug,
           brand: catalogItem.brand,
-          name: catalogItem.name,
-          price: catalogItem.price,
-          image: catalogItem.image,
+          name: matchedVariant
+            ? `${catalogItem.name} (${matchedVariant.variantLabel})`
+            : item.variantLabel
+              ? `${catalogItem.name} (${item.variantLabel})`
+              : catalogItem.name,
+          price: matchedVariant ? matchedVariant.price : catalogItem.price,
+          image: matchedVariant?.imageUrl || catalogItem.image,
         },
       });
       continue;
@@ -661,7 +672,11 @@ export function CheckoutView({
           deliveryType,
           paymentMethod: payment,
           voucherCode: appliedVoucher?.code || undefined,
-          items: rows.map((row) => ({ slug: row.slug, quantity: row.quantity })),
+          items: rows.map((row) => ({
+            slug: row.slug,
+            ...(row.variantSku ? { sku: row.variantSku } : {}),
+            quantity: row.quantity,
+          })),
         }),
       });
 

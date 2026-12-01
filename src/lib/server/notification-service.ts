@@ -1,3 +1,5 @@
+import type { CatalogSqlConnection } from "@/lib/server/postgres-catalog-repository";
+
 export type NotificationProvider = "resend" | "brevo";
 
 export type OrderLifecycleEventType =
@@ -123,15 +125,48 @@ function buildEmailContent(event: OrderLifecycleNotificationEvent): { subject: s
   if (safeNote) detailRows.push(`<li><strong>Ghi chú:</strong> ${safeNote}</li>`);
 
   const html = [
-    `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937">`,
-    `<h2 style="color:#2f6c50;margin-bottom:12px">${headline}</h2>`,
-    `<p>Xin chào <strong>${safeName}</strong>,</p>`,
-    detailRows.length > 0 ? `<ul style="padding-left:18px;line-height:1.6">${detailRows.join("")}</ul>` : "",
-    `<p style="font-size:13px;color:#6b7280;margin-top:20px">Email tự động từ hệ thống Nari Home. Vui lòng không trả lời trực tiếp email này.</p>`,
+    `<div style="font-family:'Be Vietnam Pro',Arial,sans-serif;max-width:600px;margin:0 auto;color:#1e1b18;background:#faf5f0;border:1px solid #e6d5c5;border-radius:12px;padding:24px">`,
+    `<div style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#9e7656;font-weight:700;margin-bottom:6px">NARI HOME</div>`,
+    `<h2 style="color:#3d2e24;margin:0 0 12px;font-size:20px">${headline}</h2>`,
+    `<p style="margin:0 0 12px">Xin chào <strong>${safeName}</strong>,</p>`,
+    detailRows.length > 0 ? `<ul style="padding-left:18px;line-height:1.7;background:#ffffff;border:1px solid #efe2d4;border-radius:8px;padding:12px 16px 12px 30px">${detailRows.join("")}</ul>` : "",
+    `<p style="font-size:13px;color:#6e5a4f;margin-top:20px;border-top:1px solid #e6d5c5;padding-top:12px">Email tự động từ hệ thống Nari Home (narihome.io.vn). Vui lòng không trả lời trực tiếp email này.</p>`,
     `</div>`,
   ].join("");
 
   return { subject, html };
+}
+
+/** Resolve a customer's email address from `customer_profiles` by `userId` or `orderId` (non-throwing). */
+export async function resolveCustomerNotificationEmail(
+  db: CatalogSqlConnection,
+  lookup: { userId?: string | null; orderId?: string | null },
+): Promise<string | null> {
+  try {
+    if (lookup.userId && lookup.userId.trim()) {
+      const res = await db.query(
+        `SELECT email FROM nari_identity.customer_profiles WHERE user_id = $1::uuid LIMIT 1`,
+        [lookup.userId.trim()],
+      );
+      const email = typeof res.rows[0]?.email === "string" ? res.rows[0].email.trim() : "";
+      return EMAIL_PATTERN.test(email) ? email : null;
+    }
+    if (lookup.orderId && lookup.orderId.trim()) {
+      const res = await db.query(
+        `SELECT cp.email
+         FROM nari_orders.orders o
+         JOIN nari_identity.customer_profiles cp ON cp.user_id = o.user_id
+         WHERE o.id = $1
+         LIMIT 1`,
+        [lookup.orderId.trim()],
+      );
+      const email = typeof res.rows[0]?.email === "string" ? res.rows[0].email.trim() : "";
+      return EMAIL_PATTERN.test(email) ? email : null;
+    }
+  } catch {
+    // Non-blocking lookup: absence of email or table must never break order/RMA mutations.
+  }
+  return null;
 }
 
 /**

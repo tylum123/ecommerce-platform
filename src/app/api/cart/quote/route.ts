@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const rawItems: Array<{ sku?: string; slug?: string; quantity?: number }> = Array.isArray(body.items) ? body.items : [];
+    const rawItems: Array<{ sku?: string; slug?: string; variantSku?: string; quantity?: number }> = Array.isArray(body.items) ? body.items : [];
     if (rawItems.length === 0 || rawItems.length > MAX_CART_ITEMS) {
       return NextResponse.json(
         { success: false, code: "INVALID_CART_ITEMS", error: "Giỏ hàng cần ít nhất 1 sản phẩm và tối đa 50 dòng." },
@@ -62,17 +62,29 @@ export async function POST(request: NextRequest) {
     const live = await readStorefrontCatalog();
     const catalogProducts = getAllCatalogProducts(live);
     const byKey = new Map<string, (typeof catalogProducts)[number]>();
+    const variantBySku = new Map<string, { product: (typeof catalogProducts)[number]; variant: NonNullable<(typeof catalogProducts)[number]["variants"]>[number] }>();
     for (const product of catalogProducts) {
       if (product.sku) byKey.set(product.sku.toLowerCase(), product);
       if (product.slug) byKey.set(product.slug.toLowerCase(), product);
+      for (const variant of product.variants || []) {
+        if (variant.isActive && variant.sku) {
+          variantBySku.set(variant.sku.toLowerCase(), { product, variant });
+        }
+      }
     }
 
     let subtotal = 0;
     const resolvedItems = [];
 
     for (const item of rawItems) {
-      const lookup = typeof item.sku === "string" && item.sku.trim()
-        ? item.sku.trim()
+      const variantSkuInput =
+        typeof item.variantSku === "string" && item.variantSku.trim()
+          ? item.variantSku.trim()
+          : typeof item.sku === "string" && item.sku.trim()
+            ? item.sku.trim()
+            : "";
+      const lookup = variantSkuInput
+        ? variantSkuInput
         : typeof item.slug === "string" && item.slug.trim()
           ? item.slug.trim()
           : "";
@@ -82,6 +94,25 @@ export async function POST(request: NextRequest) {
           { success: false, code: "INVALID_CART_ITEM", error: "Sản phẩm hoặc số lượng không hợp lệ." },
           { status: 400 }
         );
+      }
+
+      const matchedVariant = variantSkuInput ? variantBySku.get(variantSkuInput.toLowerCase()) : undefined;
+      if (matchedVariant) {
+        const { product: prod, variant } = matchedVariant;
+        const price = Math.trunc(variant.price);
+        const lineSubtotal = price * qty;
+        subtotal += lineSubtotal;
+        resolvedItems.push({
+          sku: variant.sku,
+          slug: prod.slug,
+          variantLabel: variant.variantLabel,
+          name: `${prod.name} (${variant.variantLabel})`,
+          price,
+          quantity: qty,
+          subtotal: lineSubtotal,
+          thumbnailUrl: variant.imageUrl || prod.image || null,
+        });
+        continue;
       }
 
       const prod = byKey.get(lookup.toLowerCase());

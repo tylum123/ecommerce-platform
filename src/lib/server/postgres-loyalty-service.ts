@@ -8,6 +8,58 @@ import type {
 
 export const LOYALTY_VND_PER_POINT = 10_000;
 
+export interface LoyaltyRewardTier {
+  id: string;
+  title: string;
+  description: string;
+  pointsCost: number;
+  discountAmount: number;
+  minOrderAmount: number;
+  validDays: number;
+}
+
+export const LOYALTY_REWARD_CATALOG: readonly LoyaltyRewardTier[] = [
+  {
+    id: "REWARD_25K",
+    title: "Voucher giảm 25.000₫",
+    description: "Áp dụng cho đơn hàng từ 150.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+    pointsCost: 50,
+    discountAmount: 25_000,
+    minOrderAmount: 150_000,
+    validDays: 90,
+  },
+  {
+    id: "REWARD_50K",
+    title: "Voucher giảm 50.000₫",
+    description: "Áp dụng cho đơn hàng từ 250.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+    pointsCost: 100,
+    discountAmount: 50_000,
+    minOrderAmount: 250_000,
+    validDays: 90,
+  },
+  {
+    id: "REWARD_100K",
+    title: "Voucher giảm 100.000₫",
+    description: "Áp dụng cho đơn hàng từ 450.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+    pointsCost: 200,
+    discountAmount: 100_000,
+    minOrderAmount: 450_000,
+    validDays: 90,
+  },
+] as const;
+
+export interface LoyaltyRedemptionResult {
+  ledgerEntry: LoyaltyLedgerEntryRecord;
+  voucherCode: string;
+  voucherTitle: string;
+  discountAmount: number;
+  minOrderAmount: number;
+  expiresAt: string;
+  remainingPoints: number;
+  tier: UserTier;
+  replayed: boolean;
+}
+
 export type LoyaltyServiceErrorStatus = 400 | 404 | 409;
 
 /** Validation, lookup, or conflict error thrown by PostgreSQL Loyalty & Customer Portal operations. */
@@ -113,6 +165,7 @@ export interface CustomerSyncedCartInputItem {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PHONE_REGEX = /^0\d{9}$/;
 const PRODUCT_SLUG_REGEX = /^[a-z0-9][a-z0-9._-]{0,248}$/i;
+const CART_ITEM_KEY_REGEX = /^[a-z0-9][a-z0-9._-]{0,200}(?:::[A-Za-z0-9_-]{1,80})?$/i;
 const MAX_ADDRESSES_PER_USER = 20;
 const MAX_CART_ITEMS_PER_USER = 50;
 
@@ -511,6 +564,149 @@ export async function listCustomerLoyaltyLedger(
     if (isUndefinedTableError(error)) return [];
     throw error;
   }
+}
+
+/**
+ * Atomically redeem loyalty points into a single-use private voucher in `nari_orders.vouchers`.
+ * Preserves customer membership tier when spending points and guarantees replay safety via `idempotencyKey`.
+ */
+export async function redeemLoyaltyPointsForVoucher(
+  db: CatalogSqlDatabase,
+  input: {
+    userId: string;
+    rewardId: string;
+    idempotencyKey?: string;
+  },
+): Promise<LoyaltyRedemptionResult> {
+  const normalizedUserId = assertValidUserId(input.userId);
+  const normalizedRewardId = typeof input.rewardId === "string" ? input.rewardId.trim().toUpperCase() : "";
+  const reward = LOYALTY_REWARD_CATALOG.find((entry) => entry.id === normalizedRewardId);
+  if (!reward) {
+    throw new LoyaltyServiceError("LOYALTY_REWARD_NOT_FOUND", 400, "Gói đổi điểm không tồn tại.");
+  }
+
+  const rawKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+  const idempotencyKey =
+    rawKey && rawKey.length >= 8 && rawKey.length <= 120
+      ? `loyalty:redeem:${normalizedUserId}:${rawKey}`
+      : `loyalty:redeem:${normalizedUserId}:${randomUUID()}`;
+
+  return db.transaction(async (conn) => {
+    const profileRes = await conn.query(
+      `SELECT user_id, loyalty_points, tier
+       FROM nari_identity.customer_profiles
+       WHERE user_id = $1::uuid
+       FOR UPDATE`,
+      [normalizedUserId],
+    );
+    if (profileRes.rows.length !== 1) {
+      throw new LoyaltyServiceError("LOYALTY_PROFILE_NOT_FOUND", 404, "Không tìm thấy hồ sơ điểm thưởng khách hàng.");
+    }
+
+    const currentPoints = asInt(profileRes.rows[0].loyalty_points, 0);
+    const currentTier = (
+      ["Member", "Silver", "Gold", "Diamond"].includes(String(profileRes.rows[0].tier))
+        ? String(profileRes.rows[0].tier)
+        : "Member"
+    ) as UserTier;
+
+    const existingLedger = await conn.query(
+      `SELECT id, user_id, order_id, delta_points, balance_after, reason, idempotency_key, created_at
+       FROM nari_identity.loyalty_ledger
+       WHERE idempotency_key = $1
+       LIMIT 1`,
+      [idempotencyKey],
+    );
+    if (existingLedger.rows.length > 0) {
+      const entry = mapLedgerRow(existingLedger.rows[0]);
+      const codeMatch = entry.reason.match(/NARIPTS[A-Z0-9]{6,12}/);
+      const existingCode = codeMatch ? codeMatch[0] : "";
+      const voucherRes = existingCode
+        ? await conn.query(
+            `SELECT code, title, discount_value, min_order_amount, ends_at
+             FROM nari_orders.vouchers
+             WHERE code = $1
+             LIMIT 1`,
+            [existingCode],
+          )
+        : { rows: [] as Record<string, unknown>[] };
+      const vRow = voucherRes.rows[0];
+      return {
+        ledgerEntry: entry,
+        voucherCode: String(vRow?.code ?? existingCode),
+        voucherTitle: String(vRow?.title ?? reward.title),
+        discountAmount: asInt(vRow?.discount_value, reward.discountAmount),
+        minOrderAmount: asInt(vRow?.min_order_amount, reward.minOrderAmount),
+        expiresAt: vRow?.ends_at ? asTimestamp(vRow.ends_at) : new Date(Date.now() + reward.validDays * 86400000).toISOString(),
+        remainingPoints: entry.balanceAfter,
+        tier: currentTier,
+        replayed: true,
+      };
+    }
+
+    if (currentPoints < reward.pointsCost) {
+      throw new LoyaltyServiceError(
+        "LOYALTY_INSUFFICIENT_POINTS",
+        409,
+        `Bạn cần tối thiểu ${reward.pointsCost} điểm để đổi ${reward.title} (hiện có ${currentPoints} điểm).`,
+      );
+    }
+
+    const nextPoints = currentPoints - reward.pointsCost;
+    const voucherCode = `NARIPTS${randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+    const voucherId = randomUUID();
+    const startsAt = new Date();
+    const expiresAt = new Date(startsAt.getTime() + reward.validDays * 86_400_000);
+    const reason = `Đổi ${reward.pointsCost} điểm lấy mã ${voucherCode} (-${reward.discountAmount.toLocaleString("vi-VN")}₫)`;
+
+    await conn.query(
+      `INSERT INTO nari_orders.vouchers (
+         id, code, title, description, discount_type, discount_value,
+         max_discount_amount, min_order_amount, usage_limit, used_count,
+         per_user_limit, starts_at, ends_at, is_active, is_public
+       )
+       VALUES ($1, $2, $3, $4, 'fixed', $5, $5, $6, 1, 0, 1, $7::timestamptz, $8::timestamptz, true, false)`,
+      [
+        voucherId,
+        voucherCode,
+        `Nari Rewards: ${reward.title}`,
+        `Mã đổi từ ${reward.pointsCost} điểm Nari Rewards`,
+        reward.discountAmount,
+        reward.minOrderAmount,
+        startsAt.toISOString(),
+        expiresAt.toISOString(),
+      ],
+    );
+
+    const ledgerRes = await conn.query(
+      `INSERT INTO nari_identity.loyalty_ledger (
+         id, user_id, order_id, delta_points, balance_after, reason, idempotency_key
+       )
+       VALUES ($1, $2::uuid, NULL, $3, $4, $5, $6)
+       RETURNING id, user_id, order_id, delta_points, balance_after, reason, idempotency_key, created_at`,
+      [randomUUID(), normalizedUserId, -reward.pointsCost, nextPoints, reason, idempotencyKey],
+    );
+
+    await conn.query(
+      `UPDATE nari_identity.customer_profiles
+       SET loyalty_points = $2,
+           updated_at = clock_timestamp()
+       WHERE user_id = $1::uuid`,
+      [normalizedUserId, nextPoints],
+    );
+
+    return {
+      ledgerEntry: mapLedgerRow(ledgerRes.rows[0]),
+      voucherCode,
+      voucherTitle: `Nari Rewards: ${reward.title}`,
+      discountAmount: reward.discountAmount,
+      minOrderAmount: reward.minOrderAmount,
+      expiresAt: expiresAt.toISOString(),
+      remainingPoints: nextPoints,
+      tier: currentTier,
+      replayed: false,
+    };
+  });
 }
 
 /** List all saved shipping addresses for `userId` with default address first. */
@@ -956,7 +1152,11 @@ export async function replaceCustomerSyncedCart(
       throw new LoyaltyServiceError("CART_ITEM_INVALID", 400, "Sản phẩm trong giỏ hàng không hợp lệ.");
     }
     const rawSlug = typeof item.productSlug === "string" ? item.productSlug : item.slug ?? "";
-    const slug = assertValidProductSlug(rawSlug);
+    const trimmedKey = rawSlug.trim();
+    if (!trimmedKey || !CART_ITEM_KEY_REGEX.test(trimmedKey)) {
+      throw new LoyaltyServiceError("PRODUCT_SLUG_INVALID", 400, "Mã định danh sản phẩm trong giỏ hàng không hợp lệ.");
+    }
+    const slug = trimmedKey;
     if (typeof item.quantity !== "number" || !Number.isInteger(item.quantity) || item.quantity < 1) {
       throw new LoyaltyServiceError(
         "CART_QUANTITY_INVALID",
