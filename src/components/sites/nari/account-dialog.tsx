@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { createBrowserClient } from "@supabase/ssr";
 import {
   AlertCircle,
   Briefcase,
@@ -36,6 +37,7 @@ export function AccountDialog({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
 
@@ -73,6 +75,51 @@ export function AccountDialog({
       setErrorMessage("Không thể kết nối máy chủ. Vui lòng thử lại.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleGoogleLogin() {
+    if (busy || googleBusy) return;
+    setErrorMessage("");
+    setStatusMessage("");
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
+    if (!supabaseUrl || !supabaseKey) {
+      setErrorMessage(
+        "Đăng nhập bằng Google hiện chưa được cấu hình trên môi trường này. Vui lòng đăng nhập bằng Email và Mật khẩu.",
+      );
+      return;
+    }
+
+    setGoogleBusy(true);
+    try {
+      const supabase = createBrowserClient(supabaseUrl, supabaseKey);
+      const currentPath =
+        typeof window !== "undefined" &&
+        window.location.pathname.startsWith("/") &&
+        !window.location.pathname.startsWith("//")
+          ? `${window.location.pathname}${window.location.search}`
+          : "/khach-hang/tai-khoan";
+      const callbackUrl = `${window.location.origin}/auth/callback?next=${encodeURIComponent(currentPath)}`;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: callbackUrl,
+        },
+      });
+      if (error) {
+        const lowerMsg = (error.message || "").toLowerCase();
+        setErrorMessage(
+          lowerMsg.includes("provider") || lowerMsg.includes("disabled") || lowerMsg.includes("unsupported")
+            ? "Đăng nhập bằng Google hiện chưa được kích hoạt trên hệ thống. Vui lòng đăng nhập bằng Email và Mật khẩu."
+            : "Không thể khởi tạo đăng nhập Google lúc này. Vui lòng thử lại sau.",
+        );
+        setGoogleBusy(false);
+      }
+    } catch {
+      setErrorMessage("Không thể kết nối dịch vụ đăng nhập Google. Vui lòng thử lại sau.");
+      setGoogleBusy(false);
     }
   }
 
@@ -291,13 +338,53 @@ export function AccountDialog({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || googleBusy}
                 className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#3d2e24] px-4 py-3 text-sm font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-60"
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>{busy ? "Đang xác thực..." : "Đăng nhập"}</span>
               </button>
             </form>
+
+            <div className="relative my-3.5">
+              <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                <div className="w-full border-t border-[#e6d5c5]" />
+              </div>
+              <div className="relative flex justify-center text-[11px]">
+                <span className="bg-white px-3 text-[#7c685c]">hoặc</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={busy || googleBusy}
+              onClick={() => void handleGoogleLogin()}
+              className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#e6d5c5] bg-white px-4 py-2.5 text-sm font-semibold text-[#3d2e24] transition hover:border-[#b86b4b] hover:bg-[#faf5f0] disabled:opacity-60"
+            >
+              {googleBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#b86b4b]" aria-hidden="true" />
+              ) : (
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45c-.28 1.48-1.12 2.74-2.38 3.58v2.98h3.85c2.25-2.07 3.57-5.12 3.57-8.59z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.85-2.98c-1.07.72-2.44 1.15-4.1 1.15-3.15 0-5.82-2.13-6.77-4.99H1.25v3.08C3.23 21.29 7.3 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.23 14.27A7.2 7.2 0 0 1 4.85 12c0-.79.14-1.56.38-2.27V6.65H1.25A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.25 5.35l3.98-3.08z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0 7.3 0 3.23 2.71 1.25 6.65l3.98 3.08c.95-2.86 3.62-4.98 6.77-4.98z"
+                  />
+                </svg>
+              )}
+              <span>{googleBusy ? "Đang chuyển hướng Google..." : "Tiếp tục với Google"}</span>
+            </button>
 
             <div className="mt-4 flex items-center justify-between border-t border-[#efe2d4] pt-4 text-xs">
               <span className="text-[#6e5a4f]">

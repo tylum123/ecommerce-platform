@@ -45,7 +45,7 @@ export function runtimePostgresConfig(env = process.env) {
   try { return mod.exports.postgresPoolConfig(env); } catch { throw new VerificationError('POSTGRES_CONFIG_INVALID'); }
 }
 
-export function expectedDatabaseSpec(wave3Applied) {
+export function expectedDatabaseSpec(wave3Applied, wave4Applied = false) {
   const baseTables = {
     'nari_catalog.sources': [true, false, false, false],
     'nari_catalog.brands': [true, true, false, false],
@@ -68,26 +68,57 @@ export function expectedDatabaseSpec(wave3Applied) {
       ],
     };
   }
+  const wave3Tables = {
+    ...baseTables,
+    'nari_catalog.branches': [true, true, wave4Applied, false],
+    'nari_catalog.inventory_balances': [true, true, true, false],
+    'nari_catalog.inventory_movements': [true, true, false, false],
+    'nari_identity.auth_rate_limits': [false, false, false, false],
+    'nari_identity.customer_profiles': [true, true, true, false],
+    'nari_orders.idempotency_keys': [true, true, true, false],
+    'nari_orders.orders': [true, true, true, false],
+    'nari_orders.order_items': [true, true, false, false],
+    'nari_orders.order_events': [true, true, false, false],
+  };
+  if (!wave4Applied) {
+    return {
+      schemas: ['nari_catalog', 'nari_identity', 'nari_orders'],
+      expected: wave3Tables,
+      minPolicies: 35,
+      exactPolicies: 38,
+      deniedUpdateTargets: [
+        'UPDATE nari_identity.provisioned_identities SET active=active WHERE false',
+        'DELETE FROM nari_catalog.inventory_movements WHERE false',
+        'DELETE FROM nari_orders.order_events WHERE false',
+      ],
+    };
+  }
   return {
     schemas: ['nari_catalog', 'nari_identity', 'nari_orders'],
     expected: {
-      ...baseTables,
-      'nari_catalog.branches': [true, true, false, false],
-      'nari_catalog.inventory_balances': [true, true, true, false],
-      'nari_catalog.inventory_movements': [true, true, false, false],
-      'nari_identity.auth_rate_limits': [false, false, false, false],
-      'nari_identity.customer_profiles': [true, true, true, false],
-      'nari_orders.idempotency_keys': [true, true, true, false],
-      'nari_orders.orders': [true, true, true, false],
-      'nari_orders.order_items': [true, true, false, false],
-      'nari_orders.order_events': [true, true, false, false],
+      ...wave3Tables,
+      'nari_identity.staff_audit_logs': [true, false, false, false],
+      'nari_identity.customer_addresses': [true, true, true, true],
+      'nari_identity.customer_wishlists': [true, true, true, true],
+      'nari_identity.loyalty_ledger': [true, true, false, false],
+      'nari_identity.customer_carts': [true, true, true, true],
+      'nari_orders.vouchers': [true, true, true, false],
+      'nari_orders.voucher_redemptions': [true, true, true, false],
+      'nari_orders.warranty_requests': [true, true, true, false],
+      'nari_catalog.flash_sales': [true, true, true, false],
+      'nari_catalog.flash_sale_items': [true, true, true, true],
+      'nari_catalog.product_reviews': [true, true, true, false],
+      'nari_catalog.product_questions': [true, true, true, false],
+      'nari_catalog.product_variants': [true, true, true, false],
     },
-    minPolicies: 35,
-    exactPolicies: 38,
+    minPolicies: 75,
+    exactPolicies: null,
     deniedUpdateTargets: [
       'UPDATE nari_identity.provisioned_identities SET active=active WHERE false',
       'DELETE FROM nari_catalog.inventory_movements WHERE false',
       'DELETE FROM nari_orders.order_events WHERE false',
+      'DELETE FROM nari_identity.loyalty_ledger WHERE false',
+      'DELETE FROM nari_identity.staff_audit_logs WHERE false',
     ],
   };
 }
@@ -106,7 +137,9 @@ export async function verifyDatabase() {
     requireCheck(role && !role.rolsuper && !role.rolbypassrls && !role.rolcreatedb && !role.rolcreaterole && !role.rolreplication && role.runtime_member && role.row_security === 'on', 'RUNTIME_ROLE_UNSAFE');
     const { rows: wave3Schemas } = await client.query("SELECT nspname FROM pg_namespace WHERE nspname = 'nari_orders'");
     const wave3Applied = wave3Schemas.length === 1;
-    const spec = expectedDatabaseSpec(wave3Applied);
+    const { rows: wave4Probe } = await client.query("SELECT to_regclass('nari_orders.vouchers') IS NOT NULL AS applied");
+    const wave4Applied = Boolean(wave3Applied && wave4Probe[0]?.applied);
+    const spec = expectedDatabaseSpec(wave3Applied, wave4Applied);
     const schemaPlaceholders = spec.schemas.map((_, i) => `$${i + 1}`).join(',');
     const { rows: tables } = await client.query(`SELECT n.nspname AS schema, c.relname AS name, c.relrowsecurity AS rls,
       c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) AS owned,
@@ -144,7 +177,7 @@ export async function verifyDatabase() {
       finally { await client.query('ROLLBACK'); }
       requireCheck(denied, 'WRITE_DENIAL_CHECK_FAILED');
     }
-    console.log(JSON.stringify({ check:'database', ok:true, wave3Applied, currentUser:role.name, verifiedTls:true, rls:true, runtimePolicies:policies.length, deniedWrites:true, counts }));
+    console.log(JSON.stringify({ check:'database', ok:true, wave3Applied, wave4Applied, currentUser:role.name, verifiedTls:true, rls:true, runtimePolicies:policies.length, deniedWrites:true, counts }));
   } finally { await client.end().catch(() => {}); }
 }
 

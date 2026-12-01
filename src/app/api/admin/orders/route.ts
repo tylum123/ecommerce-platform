@@ -36,7 +36,11 @@ export async function GET(request: NextRequest) {
     const status = url.searchParams.get("status") || undefined;
     const branchId = url.searchParams.get("branch") || url.searchParams.get("branchId") || undefined;
     const includeKpis = url.searchParams.get("includeKpis") === "true";
-    const scopedBranchId = access.user.role === "admin" ? null : access.user.branchId || "__NONE__";
+    // Admin and CSKH (cs_agent) can look up orders system-wide; store_manager & warehouse_staff are strictly branch-scoped.
+    const scopedBranchId =
+      access.user.role === "admin" || access.user.role === "cs_agent"
+        ? null
+        : access.user.branchId || "__NONE__";
 
     const db = getPostgresDatabase();
     const [orders, kpis] = await Promise.all([
@@ -174,12 +178,14 @@ export async function PATCH(request: NextRequest) {
     { getPostgresDatabase },
     { sessionResponse },
     { ErpServiceError, advancePostgresAdminOrderStatus },
+    { confirmPostgresAdminOrderPayment, addPostgresAdminOrderNote },
   ] = await Promise.all([
     import("@/lib/server/business-access"),
     import("@/lib/server/bounded-request-body"),
     import("@/lib/server/postgres-database"),
     import("@/lib/server/supabase-session"),
     import("@/lib/server/postgres-erp-service"),
+    import("@/lib/server/postgres-backoffice-service"),
   ]);
 
   const access = await authorizeBusinessRequest(request, {
@@ -196,14 +202,72 @@ export async function PATCH(request: NextRequest) {
     }
 
     const body = parsed as Record<string, unknown>;
+    const action = typeof body.action === "string" ? body.action.trim() : "status";
     const orderId = typeof body.orderId === "string" ? body.orderId.trim() : "";
-    const status = typeof body.status === "string" ? (body.status.trim() as ErpOrderStatus) : ("" as ErpOrderStatus);
     const expectedVersion =
       typeof body.expectedVersion === "number" && Number.isInteger(body.expectedVersion)
         ? body.expectedVersion
         : undefined;
     const note = typeof body.note === "string" ? body.note : undefined;
+    const actorId = access.user.email || access.user.id;
+    const scopedBranchId =
+      access.user.role === "admin" || access.user.role === "cs_agent"
+        ? null
+        : access.user.branchId || "__NONE__";
 
+    if (action === "confirm_payment") {
+      if (!hasPermission(access.user, "orders:payment") && !hasPermission(access.user, "orders:write")) {
+        return sessionResponse(
+          access.template,
+          { ok: false, success: false, code: "PERMISSION_DENIED", error: "Bạn không có quyền xác nhận thanh toán đơn hàng." },
+          403,
+        );
+      }
+      const updated = await confirmPostgresAdminOrderPayment(getPostgresDatabase(), {
+        orderId,
+        expectedVersion,
+        paymentReference: typeof body.paymentReference === "string" ? body.paymentReference : undefined,
+        note,
+        actorId,
+        scopedBranchId: access.user.role === "admin" ? null : access.user.branchId || "__NONE__",
+      });
+      return sessionResponse(access.template, {
+        ok: true,
+        success: true,
+        message: `Đã xác nhận thu tiền cho đơn ${updated.orderCode}`,
+        order: updated,
+      });
+    }
+
+    if (action === "add_note") {
+      const canNote =
+        hasPermission(access.user, "orders:support") ||
+        hasPermission(access.user, "orders:write") ||
+        hasPermission(access.user, "orders:pack");
+      if (!canNote) {
+        return sessionResponse(
+          access.template,
+          { ok: false, success: false, code: "PERMISSION_DENIED", error: "Bạn không có quyền ghi chú đơn hàng." },
+          403,
+        );
+      }
+      const updated = await addPostgresAdminOrderNote(getPostgresDatabase(), {
+        orderId,
+        note: note || "",
+        shippingCarrier: typeof body.shippingCarrier === "string" ? body.shippingCarrier : undefined,
+        trackingCode: typeof body.trackingCode === "string" ? body.trackingCode : undefined,
+        actorId,
+        scopedBranchId,
+      });
+      return sessionResponse(access.template, {
+        ok: true,
+        success: true,
+        message: `Đã lưu ghi chú cho đơn ${updated.orderCode}`,
+        order: updated,
+      });
+    }
+
+    const status = typeof body.status === "string" ? (body.status.trim() as ErpOrderStatus) : ("" as ErpOrderStatus);
     if (!orderId || !status) {
       return sessionResponse(
         access.template,
@@ -214,7 +278,8 @@ export async function PATCH(request: NextRequest) {
 
     const canMutate =
       hasPermission(access.user, "orders:write") ||
-      ((status === "packing" || status === "shipping") && hasPermission(access.user, "orders:pack"));
+      ((status === "packing" || status === "shipping") && hasPermission(access.user, "orders:pack")) ||
+      (status === "cancelled" && hasPermission(access.user, "orders:cancel_pending"));
     if (!canMutate) {
       return sessionResponse(
         access.template,
@@ -223,8 +288,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const scopedBranchId = access.user.role === "admin" ? null : access.user.branchId || "__NONE__";
-    const actorId = access.user.email || access.user.id;
     const updated = await advancePostgresAdminOrderStatus(getPostgresDatabase(), {
       orderId,
       toStatus: status,

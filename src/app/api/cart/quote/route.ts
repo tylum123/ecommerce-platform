@@ -109,7 +109,33 @@ export async function POST(request: NextRequest) {
     }
 
     const shippingFee = calculateShippingFee(subtotal, deliveryType);
-    const total = subtotal + shippingFee;
+    const voucherCodeInput = typeof body.voucherCode === "string" ? body.voucherCode.trim().toUpperCase() : "";
+    const phoneInput = typeof body.phone === "string" ? body.phone.trim() : "";
+
+    let discount = 0;
+    let appliedVoucherCode: string | null = null;
+    let voucherError: string | null = null;
+
+    if (voucherCodeInput) {
+      try {
+        const { previewVoucherQuote } = await import("@/lib/server/postgres-promotion-service");
+        const quoteVoucher = await previewVoucherQuote(getPostgresDatabase(), {
+          code: voucherCodeInput,
+          subtotal,
+          phone: phoneInput || undefined,
+        });
+        if (quoteVoucher.valid && quoteVoucher.voucher) {
+          discount = quoteVoucher.discountAmount;
+          appliedVoucherCode = quoteVoucher.voucher.code;
+        } else {
+          voucherError = quoteVoucher.errorMessage || "Mã giảm giá không khả dụng.";
+        }
+      } catch {
+        voucherError = "Không thể kiểm tra mã giảm giá lúc này.";
+      }
+    }
+
+    const total = Math.max(0, subtotal - discount) + shippingFee;
 
     const branches = await readPostgresBranchesSafely(
       getPostgresDatabase,
@@ -131,7 +157,9 @@ export async function POST(request: NextRequest) {
       quote: {
         subtotal,
         shippingFee,
-        discount: 0,
+        discount,
+        voucherCode: appliedVoucherCode,
+        voucherError,
         total,
         deliveryType,
         isNariNowAvailable,

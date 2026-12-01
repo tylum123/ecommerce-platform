@@ -29,6 +29,8 @@ function loadTs(relativePath, stubs = {}) {
 }
 
 const UUID_1 = "11111111-1111-4111-8111-111111111111";
+const UUID_2 = "22222222-2222-4222-8222-222222222222";
+const UUID_ADMIN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 test("Admin ERP routes fail closed with 401 when NARI_ERP_ADMIN_ENABLED is unset", async () => {
   const prev = process.env.NARI_ERP_ADMIN_ENABLED;
@@ -38,8 +40,9 @@ test("Admin ERP routes fail closed with 401 when NARI_ERP_ADMIN_ENABLED is unset
     const routes = [
       ["src/app/api/admin/users/route.ts", ["GET", "POST", "PATCH"]],
       ["src/app/api/admin/staff/route.ts", ["GET", "POST", "PATCH"]],
+      ["src/app/api/admin/branches/route.ts", ["GET", "POST", "PATCH"]],
       ["src/app/api/admin/orders/route.ts", ["GET", "POST", "PATCH"]],
-      ["src/app/api/admin/inventory/route.ts", ["GET", "POST"]],
+      ["src/app/api/admin/inventory/route.ts", ["GET", "POST", "PATCH"]],
     ];
     for (const [file, methods] of routes) {
       const mod = loadTs(file, {
@@ -59,7 +62,7 @@ test("Admin ERP routes fail closed with 401 when NARI_ERP_ADMIN_ENABLED is unset
   }
 });
 
-test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejection, and 501 out-of-band staff policy", async () => {
+test("Admin Users & Staff routes enforce RBAC permissions, customer lock contract, and upgraded staff RPC contract", async () => {
   const prev = process.env.NARI_ERP_ADMIN_ENABLED;
   process.env.NARI_ERP_ADMIN_ENABLED = "true";
   try {
@@ -75,9 +78,13 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
       "@/lib/server/access-policy": accessPolicy,
       "@/lib/server/postgres-order-service": orderService,
     });
+    const backofficeService = loadTs("src/lib/server/postgres-backoffice-service.ts", {
+      "@/lib/erp-types": erpTypes,
+      "@/lib/server/postgres-erp-service": erpService,
+    });
 
     let activeUser = {
-      id: "admin-1",
+      id: UUID_ADMIN,
       email: "admin@narihome.vn",
       phone: "",
       fullName: "Admin",
@@ -86,10 +93,33 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
       loggedInAt: new Date().toISOString(),
     };
 
+    let simulateWaveP15Migrated = false;
     const queries = [];
     const mockDb = {
       async query(sql, values) {
         queries.push({ sql, values });
+        if (sql.includes("nari_identity.admin_manage_staff")) {
+          if (!simulateWaveP15Migrated) {
+            const err = new Error("function nari_identity.admin_manage_staff does not exist");
+            err.code = "42883";
+            throw err;
+          }
+          return {
+            rows: [
+              {
+                result: {
+                  userId: values[1],
+                  role: values[3] || "cs_agent",
+                  fullName: values[4] || "Nhân Viên Mới",
+                  branchId: values[5] || "branch-q1",
+                  active: values[6] !== false,
+                  email: values[7] || "newstaff@narihome.vn",
+                  phone: values[8] || "0909888777",
+                },
+              },
+            ],
+          };
+        }
         if (sql.includes("FROM nari_identity.customer_profiles cp")) {
           return {
             rows: [
@@ -119,8 +149,19 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
                 branch_id: "branch-q1",
                 updated_at: new Date().toISOString(),
                 branch_name: "Nari Home Q1",
-                email: "",
-                phone: "",
+                email: "qlq1@narihome.vn",
+                phone: "0901111222",
+              },
+              {
+                user_id: UUID_2,
+                role: "cs_agent",
+                active: true,
+                full_name: "Nhân Viên Mới",
+                branch_id: "branch-q1",
+                updated_at: new Date().toISOString(),
+                branch_name: "Nari Home Q1",
+                email: "newstaff@narihome.vn",
+                phone: "0909888777",
               },
             ],
           };
@@ -130,6 +171,28 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
       async transaction(fn) {
         return fn({
           async query(sql, values) {
+            if (sql.includes("SET is_locked = $2")) {
+              if (!simulateWaveP15Migrated) {
+                const err = new Error('column "is_locked" of relation "customer_profiles" does not exist');
+                err.code = "42703";
+                throw err;
+              }
+              return {
+                rows: [
+                  {
+                    user_id: UUID_1,
+                    email: "kh@narihome.vn",
+                    full_name: "Nguyễn Thị Hoa",
+                    phone: "0901234567",
+                    default_address: "Quận 1, TP.HCM",
+                    tier: "Silver",
+                    loyalty_points: 200,
+                    is_locked: Boolean(values[1]),
+                    created_at: new Date().toISOString(),
+                  },
+                ],
+              };
+            }
             if (sql.includes("FROM nari_identity.customer_profiles") && sql.includes("FOR UPDATE")) {
               return {
                 rows: [
@@ -202,17 +265,20 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
         sessionResponse: (_t, body, status = 200) => NextResponse.json(body, { status }),
       },
       "@/lib/server/postgres-erp-service": erpService,
+      "@/lib/server/postgres-backoffice-service": backofficeService,
     });
 
     const staffRoute = loadTs("src/app/api/admin/staff/route.ts", {
       "next/server": { NextResponse },
       "@/lib/server/access-policy": accessPolicy,
       "@/lib/server/business-access": makeAuthStub(),
+      "@/lib/server/bounded-request-body": boundedBody,
       "@/lib/server/postgres-database": { getPostgresDatabase: () => mockDb },
       "@/lib/server/supabase-session": {
         sessionResponse: (_t, body, status = 200) => NextResponse.json(body, { status }),
       },
       "@/lib/server/postgres-erp-service": erpService,
+      "@/lib/server/postgres-backoffice-service": backofficeService,
     });
 
     // GET users works for admin
@@ -233,30 +299,73 @@ test("Admin Users & Staff routes enforce RBAC permissions, customer lock rejecti
     assert.equal(patchBody.user.loyaltyPoints, 300);
     assert.equal(patchBody.user.tier, "Gold");
 
-    // PATCH users rejects unsupported lock status honestly
-    const lockRes = await usersRoute.PATCH(
+    // Pre-migration: PATCH users returns 400 CUSTOMER_LOCK_UNSUPPORTED on PG 42703
+    simulateWaveP15Migrated = false;
+    const preMigLockRes = await usersRoute.PATCH(
       new NextRequest("http://localhost:3010/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: UUID_1, patch: { status: "locked" } }),
       }),
     );
-    assert.equal(lockRes.status, 400);
-    assert.equal((await lockRes.json()).code, "CUSTOMER_LOCK_UNSUPPORTED");
+    assert.equal(preMigLockRes.status, 400);
+    assert.equal((await preMigLockRes.json()).code, "CUSTOMER_LOCK_UNSUPPORTED");
 
-    // POST/PATCH staff return 501 out-of-band for admin
-    const staffPostRes = await staffRoute.POST(
-      new NextRequest("http://localhost:3010/api/admin/staff", { method: "POST" }),
+    // Pre-migration: POST staff returns 501 STAFF_PROVISIONING_OUT_OF_BAND on PG 42883
+    const preMigStaffPostRes = await staffRoute.POST(
+      new NextRequest("http://localhost:3010/api/admin/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: UUID_2,
+          fullName: "Nhân Viên Mới",
+          role: "cs_agent",
+          branchId: "branch-q1",
+          email: "newstaff@narihome.vn",
+        }),
+      }),
     );
-    assert.equal(staffPostRes.status, 501);
-    assert.equal((await staffPostRes.json()).code, "STAFF_PROVISIONING_OUT_OF_BAND");
+    assert.equal(preMigStaffPostRes.status, 501);
+    assert.equal((await preMigStaffPostRes.json()).code, "STAFF_PROVISIONING_OUT_OF_BAND");
+
+    // Post-migration: PATCH users locks customer cleanly & POST staff provisions via RPC
+    simulateWaveP15Migrated = true;
+    const migratedLockRes = await usersRoute.PATCH(
+      new NextRequest("http://localhost:3010/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: UUID_1, patch: { status: "locked" } }),
+      }),
+    );
+    assert.equal(migratedLockRes.status, 200);
+    assert.equal((await migratedLockRes.json()).user.status, "locked");
+
+    const migratedStaffPostRes = await staffRoute.POST(
+      new NextRequest("http://localhost:3010/api/admin/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: UUID_2,
+          fullName: "Nhân Viên Mới",
+          role: "cs_agent",
+          branchId: "branch-q1",
+          email: "newstaff@narihome.vn",
+          phone: "0909888777",
+        }),
+      }),
+    );
+    assert.equal(migratedStaffPostRes.status, 201);
+    const createdStaffBody = await migratedStaffPostRes.json();
+    assert.equal(createdStaffBody.staff.id, UUID_2);
 
     // store_manager GET staff is branch-scoped
     activeUser = { ...activeUser, role: "store_manager", branchId: "branch-q1" };
     const mgrStaffRes = await staffRoute.GET(new NextRequest("http://localhost:3010/api/admin/staff"));
     assert.equal(mgrStaffRes.status, 200);
-    const staffQuery = queries.find((q) => q.sql.includes("FROM nari_identity.provisioned_identities pi"));
-    assert.ok(staffQuery.values.includes("branch-q1"));
+    const staffQuery = queries.find(
+      (q) => q.sql.includes("FROM nari_identity.provisioned_identities pi") && q.values.includes("branch-q1"),
+    );
+    assert.ok(staffQuery);
 
     // customer cannot access admin users or staff
     activeUser = { ...activeUser, role: "customer", branchId: undefined };
@@ -283,6 +392,10 @@ test("Admin Orders & Inventory routes enforce branch scope, orders:pack boundary
       "@/lib/erp-types": erpTypes,
       "@/lib/server/access-policy": accessPolicy,
       "@/lib/server/postgres-order-service": orderService,
+    });
+    const backofficeService = loadTs("src/lib/server/postgres-backoffice-service.ts", {
+      "@/lib/erp-types": erpTypes,
+      "@/lib/server/postgres-erp-service": erpService,
     });
 
     const activeUser = {
@@ -353,6 +466,7 @@ test("Admin Orders & Inventory routes enforce branch scope, orders:pack boundary
       },
       "@/lib/server/postgres-order-service": orderService,
       "@/lib/server/postgres-erp-service": erpService,
+      "@/lib/server/postgres-backoffice-service": backofficeService,
     });
 
     const invRoute = loadTs("src/app/api/admin/inventory/route.ts", {
@@ -365,6 +479,7 @@ test("Admin Orders & Inventory routes enforce branch scope, orders:pack boundary
         sessionResponse: (_t, body, status = 200) => NextResponse.json(body, { status }),
       },
       "@/lib/server/postgres-erp-service": erpService,
+      "@/lib/server/postgres-backoffice-service": backofficeService,
     });
 
     // warehouse_staff cannot confirm orders (needs orders:write)
@@ -386,6 +501,23 @@ test("Admin Orders & Inventory routes enforce branch scope, orders:pack boundary
       }),
     );
     assert.equal(packCrossBranchRes.status, 403);
+
+    // warehouse_staff cannot transfer stock across branches (admin-only)
+    const transferRes = await invRoute.POST(
+      new NextRequest("http://localhost:3010/api/admin/inventory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "transfer",
+          sku: "NARI-SRM-001",
+          fromBranchId: "branch-q1",
+          toBranchId: "branch-q2",
+          quantity: 1,
+        }),
+      }),
+    );
+    assert.equal(transferRes.status, 403);
+    assert.equal((await transferRes.json()).code, "PERMISSION_DENIED");
 
     // Adjusting inventory below reserved_stock (5 - 3 = 2 < 3 reserved) fails 409 INSUFFICIENT_STOCK
     const invRes = await invRoute.POST(

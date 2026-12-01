@@ -34,6 +34,13 @@ const WAVE3_BACKEND_MIGRATIONS = [
   'db/migrations/202611270001_drop_clinic_schema.sql',
 ];
 
+const WAVE4_COMMERCE_MIGRATIONS = [
+  'db/migrations/202612010001_backoffice_staff_branches.sql',
+  'db/migrations/202612010002_promotions_vouchers.sql',
+  'db/migrations/202612010003_customer_loyalty_portal.sql',
+  'db/migrations/202612010004_reviews_qa_warranty_variants.sql',
+];
+
 const PLACEHOLDER_PATTERNS = [
   /YOUR_/i,
   /\[YOUR-/i,
@@ -170,6 +177,7 @@ function parseArgs(argv) {
   let withRoles = false;
   let runtimeOnly = false;
   let wave3Backend = false;
+  let wave4Commerce = false;
   let help = false;
 
   for (const arg of argv) {
@@ -185,6 +193,8 @@ function parseArgs(argv) {
       runtimeOnly = true;
     } else if (arg === '--wave3-backend') {
       wave3Backend = true;
+    } else if (arg === '--wave4-commerce') {
+      wave4Commerce = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else {
@@ -193,8 +203,9 @@ function parseArgs(argv) {
   }
 
   if (runtimeOnly && withRoles) throw new Error('--catalog-runtime-only cannot combine with --with-roles; prerequisites must already exist.');
-  if (wave3Backend && (runtimeOnly || withRoles)) throw new Error('--wave3-backend cannot combine with --catalog-runtime-only or --with-roles.');
-  return { mode, withRoles, runtimeOnly, wave3Backend, help };
+  if (wave3Backend && (runtimeOnly || withRoles || wave4Commerce)) throw new Error('--wave3-backend cannot combine with other migration group flags.');
+  if (wave4Commerce && (runtimeOnly || withRoles)) throw new Error('--wave4-commerce cannot combine with --catalog-runtime-only or --with-roles.');
+  return { mode, withRoles, runtimeOnly, wave3Backend, wave4Commerce, help };
 }
 
 function printUsage() {
@@ -285,7 +296,7 @@ async function runApply(files) {
 async function main() {
   loadDotEnvIfPresent(path.join(ROOT_DIR, '.env'));
 
-  const { mode, withRoles, runtimeOnly, wave3Backend, help } = parseArgs(process.argv.slice(2));
+  const { mode, withRoles, runtimeOnly, wave3Backend, wave4Commerce, help } = parseArgs(process.argv.slice(2));
   if (help) {
     printUsage();
     return;
@@ -296,13 +307,15 @@ async function main() {
     return;
   }
 
-  const files = wave3Backend
-    ? [...WAVE3_BACKEND_MIGRATIONS]
-    : runtimeOnly
-      ? ['db/migrations/202611170002_catalog_runtime.sql']
-      : withRoles
-        ? [...CORE_MIGRATIONS, ...PROVIDER_ROLE_MIGRATIONS]
-        : [...CORE_MIGRATIONS];
+  const files = wave4Commerce
+    ? [...WAVE4_COMMERCE_MIGRATIONS]
+    : wave3Backend
+      ? [...WAVE3_BACKEND_MIGRATIONS]
+      : runtimeOnly
+        ? ['db/migrations/202611170002_catalog_runtime.sql']
+        : withRoles
+          ? [...CORE_MIGRATIONS, ...PROVIDER_ROLE_MIGRATIONS]
+          : [...CORE_MIGRATIONS];
 
   if (mode === 'dry-run') {
     await runDryRun(files);

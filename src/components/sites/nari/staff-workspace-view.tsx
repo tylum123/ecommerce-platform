@@ -27,6 +27,7 @@ import {
   SectionCard,
   StatusBadge,
 } from "@/components/sites/nari/portal/portal-ui";
+import { StaffWorkspaceConsole } from "@/components/sites/nari/staff-workspace-console";
 
 function getWorkspaceNavIcon(slug: StaffWorkspace["slug"]): BackofficeNavItem["icon"] {
   switch (slug) {
@@ -54,9 +55,11 @@ function WorkspaceCardIcon({ slug, active }: { slug: StaffWorkspace["slug"]; act
 export function StaffWorkspaceView({
   session,
   workspace,
+  liveOpsEnabled = false,
 }: {
   session: AuthSessionUser;
   workspace?: StaffWorkspace;
+  liveOpsEnabled?: boolean;
 }) {
   const available = STAFF_WORKSPACES.filter((item) => canViewStaffWorkspace(session.role, item));
   const branchScope =
@@ -129,21 +132,23 @@ export function StaffWorkspaceView({
         />
       </div>
 
-      <aside className="mb-6 flex items-start gap-3.5 rounded-2xl border border-[#d8b89c] bg-[#f6ece3] px-5 py-4 text-sm text-[#3d2e24]">
-        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/70 text-[#b86b4b]">
-          <ShieldCheck className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 leading-relaxed">
-          <p className="font-semibold text-[#3d2e24]">
-            Quyền truy cập đã được máy chủ xác minh · Chưa có dữ liệu nghiệp vụ
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-[#5c493e]">
-            Tài khoản và phạm vi hiển thị màn hình đã qua kiểm tra từ máy chủ. Các tác vụ nghiệp vụ
-            hiện đang được khóa an toàn để chờ mở API phân quyền thao tác theo từng chi nhánh. Chưa
-            có dữ liệu nghiệp vụ để hiển thị hoặc thao tác.
-          </p>
-        </div>
-      </aside>
+      {!liveOpsEnabled && (
+        <aside className="mb-6 flex items-start gap-3.5 rounded-2xl border border-[#d8b89c] bg-[#f6ece3] px-5 py-4 text-sm text-[#3d2e24]">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/70 text-[#b86b4b]">
+            <ShieldCheck className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 leading-relaxed">
+            <p className="font-semibold text-[#3d2e24]">
+              Quyền truy cập đã được máy chủ xác minh · Chưa có dữ liệu nghiệp vụ
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-[#5c493e]">
+              Tài khoản và phạm vi hiển thị màn hình đã qua kiểm tra từ máy chủ. Các tác vụ nghiệp vụ
+              hiện đang được khóa an toàn để chờ mở API phân quyền thao tác theo từng chi nhánh. Chưa
+              có dữ liệu nghiệp vụ để hiển thị hoặc thao tác.
+            </p>
+          </div>
+        </aside>
+      )}
 
       <section aria-label="Màn hình theo vai trò" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {available.map((item) => {
@@ -188,7 +193,11 @@ export function StaffWorkspaceView({
         })}
       </section>
 
-      {workspace && (
+      {workspace && liveOpsEnabled && (
+        <StaffWorkspaceConsole workspace={workspace} userBranchId={session.branchId} />
+      )}
+
+      {workspace && !liveOpsEnabled && (
         <SectionCard
           title="Công việc chuyên môn"
           description="Chức năng chưa khả dụng. Quyền thao tác và phạm vi chi nhánh cần được kiểm tra tại máy chủ trước khi mở."

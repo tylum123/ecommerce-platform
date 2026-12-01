@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FileText,
   FolderTree,
   ImageIcon,
@@ -62,6 +65,229 @@ interface CatalogResponse {
   deletedSlugs?: string[];
   banners?: LiveCatalogOverridesState["banners"];
   reference?: CategoryOption;
+}
+
+interface ParsedCsvProductRow {
+  rowNumber: number;
+  sku: string;
+  slug: string;
+  name: string;
+  brandInput: string;
+  categoryInput: string;
+  resolvedBrandId: string;
+  resolvedBrandLabel: string;
+  resolvedCategoryId: string;
+  resolvedCategorySlug: string;
+  price: number;
+  old: number;
+  image: string;
+  description: string;
+  errors: string[];
+}
+
+interface CsvImportRowResult {
+  status: "success" | "error";
+  message: string;
+}
+
+const CSV_HEADER_COLUMNS = [
+  "sku",
+  "slug",
+  "name",
+  "brand",
+  "category",
+  "price",
+  "old",
+  "image",
+  "description",
+] as const;
+
+const SKU_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+
+function parseCsvMatrix(rawText: string): string[][] {
+  const text = rawText.replace(/^\uFEFF/, "");
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\r") {
+      if (text[i + 1] === "\n") {
+        i += 1;
+      }
+      row.push(field);
+      field = "";
+      if (row.some((cell) => cell.trim() !== "")) {
+        rows.push(row);
+      }
+      row = [];
+    } else if (ch === "\n") {
+      row.push(field);
+      field = "";
+      if (row.some((cell) => cell.trim() !== "")) {
+        rows.push(row);
+      }
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+
+  row.push(field);
+  if (row.some((cell) => cell.trim() !== "")) {
+    rows.push(row);
+  }
+  return rows;
+}
+
+function matchReferenceOption(
+  input: string,
+  options: CategoryOption[],
+): CategoryOption | undefined {
+  const clean = input.trim().toLowerCase();
+  if (!clean) return undefined;
+  const cleanWithoutHtml = clean.replace(/\.html$/, "");
+  return options.find((opt) => {
+    const id = opt.id.trim().toLowerCase();
+    const slug = opt.slug.trim().toLowerCase();
+    const label = opt.label.trim().toLowerCase();
+    return (
+      id === clean ||
+      slug === clean ||
+      slug.replace(/\.html$/, "") === cleanWithoutHtml ||
+      label === clean
+    );
+  });
+}
+
+function parseBulkProductCsv(
+  rawText: string,
+  brands: CategoryOption[],
+  categories: CategoryOption[],
+): { rows: ParsedCsvProductRow[]; headerError: string } {
+  if (!rawText.trim()) {
+    return { rows: [], headerError: "" };
+  }
+
+  const matrix = parseCsvMatrix(rawText);
+  if (matrix.length === 0) {
+    return { rows: [], headerError: "" };
+  }
+
+  const headers = matrix[0].map((col) => col.trim().toLowerCase());
+  const indexOf = (name: string) => headers.indexOf(name);
+  const requiredHeaders = ["sku", "name", "brand", "category", "price", "image"];
+  const missingHeaders = requiredHeaders.filter((col) => indexOf(col) === -1);
+
+  if (missingHeaders.length > 0) {
+    return {
+      rows: [],
+      headerError: `Thiếu cột tiêu đề bắt buộc: ${missingHeaders.join(", ")}. Chuẩn header: ${CSV_HEADER_COLUMNS.join(",")}`,
+    };
+  }
+
+  const cell = (row: string[], col: string) => {
+    const idx = indexOf(col);
+    return idx >= 0 && idx < row.length ? row[idx].trim() : "";
+  };
+
+  const parsedRows: ParsedCsvProductRow[] = [];
+  for (let i = 1; i < matrix.length; i += 1) {
+    const rawRow = matrix[i];
+    const rowNumber = i + 1;
+    const sku = cell(rawRow, "sku");
+    const slug = cell(rawRow, "slug");
+    const name = cell(rawRow, "name");
+    const brandInput = cell(rawRow, "brand");
+    const categoryInput = cell(rawRow, "category");
+    const priceRaw = cell(rawRow, "price");
+    const oldRaw = cell(rawRow, "old");
+    const image = cell(rawRow, "image");
+    const description = cell(rawRow, "description");
+
+    const errors: string[] = [];
+
+    if (!sku || !SKU_PATTERN.test(sku)) {
+      errors.push("SKU không hợp lệ (chỉ gồm chữ, số, _ hoặc -)");
+    }
+    if (!name || name.length > 300) {
+      errors.push("Tên sản phẩm bắt buộc (tối đa 300 ký tự)");
+    }
+
+    const matchedBrand = matchReferenceOption(brandInput, brands);
+    if (!matchedBrand) {
+      errors.push(`Không khớp thương hiệu "${brandInput || "(trống)"}"`);
+    }
+
+    const matchedCategory = matchReferenceOption(categoryInput, categories);
+    if (!matchedCategory) {
+      errors.push(`Không khớp danh mục "${categoryInput || "(trống)"}"`);
+    }
+
+    const price = priceRaw !== "" ? Number(priceRaw) : Number.NaN;
+    const old = oldRaw !== "" ? Number(oldRaw) : price;
+    if (!Number.isSafeInteger(price) || price < 0) {
+      errors.push("Giá bán phải là số nguyên không âm");
+    }
+    if (!Number.isSafeInteger(old) || (Number.isSafeInteger(price) && old < price)) {
+      errors.push("Giá gốc phải là số nguyên >= giá bán");
+    }
+
+    if (!image || image.length > 2048) {
+      errors.push("Thiếu đường dẫn ảnh chính");
+    }
+    if (slug.length > 246) {
+      errors.push("Slug quá dài (tối đa 246 ký tự)");
+    }
+
+    parsedRows.push({
+      rowNumber,
+      sku,
+      slug,
+      name,
+      brandInput,
+      categoryInput,
+      resolvedBrandId: matchedBrand?.id || "",
+      resolvedBrandLabel: matchedBrand?.label || brandInput,
+      resolvedCategoryId: matchedCategory?.id || "",
+      resolvedCategorySlug: matchedCategory?.slug || categoryInput,
+      price: Number.isSafeInteger(price) ? price : 0,
+      old: Number.isSafeInteger(old) ? old : 0,
+      image,
+      description,
+      errors,
+    });
+  }
+
+  return { rows: parsedRows, headerError: "" };
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
 }
 
 const emptyProduct = {
@@ -165,7 +391,28 @@ export function AdminProductsView() {
     parentId: "",
   });
 
-  const busy = loading || saving || uploading;
+  // Bulk CSV Import state
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [csvFileName, setCsvFileName] = useState("");
+  const [csvImporting, setCsvImporting] = useState(false);
+  const [csvProgress, setCsvProgress] = useState<{ completed: number; total: number }>({
+    completed: 0,
+    total: 0,
+  });
+  const [csvResults, setCsvResults] = useState<Record<number, CsvImportRowResult>>({});
+
+  const busy = loading || saving || uploading || csvImporting;
+
+  const parsedCsv = useMemo(
+    () => parseBulkProductCsv(csvText, brands, categories),
+    [csvText, brands, categories],
+  );
+  const validCsvRows = useMemo(
+    () => parsedCsv.rows.filter((row) => row.errors.length === 0),
+    [parsedCsv.rows],
+  );
+  const invalidCsvRowsCount = parsedCsv.rows.length - validCsvRows.length;
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -262,6 +509,152 @@ export function AdminProductsView() {
       setError(cause instanceof Error ? cause.message : "Không thể tạo thương hiệu hoặc danh mục.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openBulkCsvModal() {
+    setCsvText("");
+    setCsvFileName("");
+    setCsvProgress({ completed: 0, total: 0 });
+    setCsvResults({});
+    setCsvModalOpen(true);
+  }
+
+  function downloadSampleCsv() {
+    const sampleBrand = brands[0]?.label || brands[0]?.slug || "La Roche-Posay";
+    const sampleCategory = categories[0]?.slug || categories[0]?.label || "cham-soc-da-mat.html";
+    const sampleRows = [
+      CSV_HEADER_COLUMNS.join(","),
+      [
+        "NARI-CSV-001",
+        "sua-rua-mat-diu-nhe-nari-csv-001.html",
+        "Sữa Rửa Mặt Dịu Nhẹ Chăm Sóc Da Nhạy Cảm 200ml",
+        sampleBrand,
+        sampleCategory,
+        "285000",
+        "350000",
+        "/sites/nari/images/placeholder-product.jpg",
+        "Làm sạch sâu, cân bằng độ pH tự nhiên cho làn da nhạy cảm.",
+      ]
+        .map(escapeCsvCell)
+        .join(","),
+      [
+        "NARI-CSV-002",
+        "",
+        "Tinh Chất Dưỡng Ẩm Phục Hồi Da Chuyên Sâu 30ml",
+        sampleBrand,
+        sampleCategory,
+        "420000",
+        "495000",
+        "/sites/nari/images/placeholder-product.jpg",
+        "Cấp ẩm đa tầng, hỗ trợ phục hồi hàng rào bảo vệ da.",
+      ]
+        .map(escapeCsvCell)
+        .join(","),
+    ];
+
+    const blob = new Blob([`\uFEFF${sampleRows.join("\r\n")}`], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "nari-products-template.csv";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleCsvFileSelected(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError("Tệp CSV vượt quá giới hạn 2 MB.");
+      return;
+    }
+    const content = await file.text();
+    setCsvFileName(file.name);
+    setCsvText(content);
+    setCsvProgress({ completed: 0, total: 0 });
+    setCsvResults({});
+  }
+
+  async function runBulkCsvImport() {
+    if (csvImporting || validCsvRows.length === 0) return;
+
+    setCsvImporting(true);
+    setCsvProgress({ completed: 0, total: validCsvRows.length });
+    setCsvResults({});
+    setError("");
+    setNotice("");
+
+    const existingBySku = new Map(products.map((p) => [p.sku.toLowerCase(), p]));
+    let successCount = 0;
+    let failCount = 0;
+
+    for (let idx = 0; idx < validCsvRows.length; idx += 1) {
+      const row = validCsvRows[idx];
+      const existing = existingBySku.get(row.sku.toLowerCase());
+      try {
+        const data = await requestCatalog("/api/admin/products", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "upsert_product",
+            id: existing?.id || "",
+            expectedUpdatedAt: existing?.updatedAt || "",
+            sku: existing ? existing.sku : row.sku,
+            slug: existing ? existing.slug : row.slug || undefined,
+            name: row.name,
+            brandId: row.resolvedBrandId,
+            categoryId: row.resolvedCategoryId,
+            brand: row.resolvedBrandLabel,
+            category: row.resolvedCategorySlug,
+            price: row.price,
+            old: row.old,
+            image: row.image,
+            images: [row.image],
+            description: row.description,
+            englishName: existing?.englishName || "",
+            overviewHtml: existing?.overviewHtml || "",
+            ingredientsHtml: existing?.ingredientsHtml || "",
+            usageHtml: existing?.usageHtml || "",
+            specs: existing?.specs || [],
+          }),
+        });
+        if (!data.product?.slug) {
+          throw new Error("Máy chủ chưa xác nhận sản phẩm đã lưu.");
+        }
+        successCount += 1;
+        setCsvResults((prev) => ({
+          ...prev,
+          [row.rowNumber]: {
+            status: "success",
+            message: existing ? "Đã cập nhật thành công" : "Đã tạo mới thành công",
+          },
+        }));
+      } catch (cause) {
+        failCount += 1;
+        setCsvResults((prev) => ({
+          ...prev,
+          [row.rowNumber]: {
+            status: "error",
+            message: cause instanceof Error ? cause.message : "Không thể nhập dòng sản phẩm này.",
+          },
+        }));
+      } finally {
+        setCsvProgress({ completed: idx + 1, total: validCsvRows.length });
+      }
+    }
+
+    setCsvImporting(false);
+    if (successCount > 0) {
+      setNotice(
+        `Hoàn tất nhập CSV: thành công ${successCount}/${validCsvRows.length} sản phẩm${
+          failCount > 0 ? `, lỗi ${failCount} dòng` : ""
+        }.`,
+      );
+      await loadProducts();
     }
   }
 
@@ -665,17 +1058,28 @@ export function AdminProductsView() {
 
           <SectionCard
             title="Danh sách sản phẩm"
-            description="Tìm kiếm, lọc trạng thái hiển thị hoặc mở ngăn kéo bên phải để thêm mới và chỉnh sửa chi tiết."
+            description="Tìm kiếm, lọc trạng thái hiển thị, nhập hàng loạt bằng CSV hoặc mở ngăn kéo bên phải để thêm mới và chỉnh sửa chi tiết."
             actions={
-              <button
-                type="button"
-                disabled={busy}
-                onClick={openCreateDrawer}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>+ Thêm sản phẩm</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={openBulkCsvModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#d8b89c] bg-[#faf5f0] px-3.5 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3] disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#b86b4b]" />
+                  <span>Nhập CSV hàng loạt</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={openCreateDrawer}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>+ Thêm sản phẩm</span>
+                </button>
+              </div>
             }
           >
             {/* Filter Toolbar */}
@@ -1030,6 +1434,278 @@ export function AdminProductsView() {
               description="Nhấn Đồng bộ ở thanh công cụ phía trên để tải dữ liệu banner trang chủ."
             />
           )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: NHẬP CSV HÀNG LOẠT                                         */}
+      {/* ================================================================= */}
+      {csvModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#1e1b18]/50 backdrop-blur-[2px]"
+            onClick={() => !csvImporting && setCsvModalOpen(false)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-csv-modal-title"
+            className="relative z-10 flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#e6d5c5] bg-white shadow-2xl"
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-3 border-b border-[#efe2d4] bg-[#faf5f0] px-6 py-4">
+              <div>
+                <h2
+                  id="bulk-csv-modal-title"
+                  className="flex items-center gap-2 font-display text-lg font-semibold text-[#3d2e24]"
+                >
+                  <FileSpreadsheet className="h-5 w-5 text-[#b86b4b]" />
+                  <span>Nhập sản phẩm hàng loạt từ CSV</span>
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6e5a4f]">
+                  Cột chuẩn:{" "}
+                  <code className="rounded bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[11px] text-[#3d2e24]">
+                    sku,slug,name,brand,category,price,old,image,description
+                  </code>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={csvImporting}
+                onClick={() => setCsvModalOpen(false)}
+                aria-label="Đóng cửa sổ nhập CSV"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#e6d5c5] bg-white text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+              {/* Actions row: Upload file + Download sample */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/70 p-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18]">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Chọn tệp .CSV</span>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      disabled={csvImporting}
+                      onChange={(e) => {
+                        void handleCsvFileSelected(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={csvImporting}
+                    onClick={downloadSampleCsv}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#d8b89c] bg-white px-3.5 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3] disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#b86b4b]" />
+                    <span>Tải mẫu CSV</span>
+                  </button>
+                </div>
+                {csvFileName && (
+                  <span className="rounded-lg bg-[#f6ece3] px-2.5 py-1 text-xs font-medium text-[#3d2e24]">
+                    Tệp: {csvFileName}
+                  </span>
+                )}
+              </div>
+
+              {/* Paste CSV Textarea */}
+              <div>
+                <label
+                  htmlFor="bulk-csv-textarea"
+                  className="block text-xs font-semibold text-[#5c493e]"
+                >
+                  Hoặc dán trực tiếp nội dung CSV vào đây:
+                </label>
+                <textarea
+                  id="bulk-csv-textarea"
+                  rows={5}
+                  disabled={csvImporting}
+                  value={csvText}
+                  onChange={(e) => {
+                    setCsvText(e.target.value);
+                    setCsvResults({});
+                    setCsvProgress({ completed: 0, total: 0 });
+                  }}
+                  placeholder={
+                    'sku,slug,name,brand,category,price,old,image,description\nNARI-001,,Sữa rửa mặt dịu nhẹ,La Roche-Posay,cham-soc-da-mat.html,285000,350000,/sites/nari/images/sample.jpg,"Làm sạch sâu, dịu nhẹ"'
+                  }
+                  className={`${inputClass} font-mono text-xs`}
+                />
+                <p className="mt-1.5 text-[11px] text-[#7c685c]">
+                  Cột <strong>brand</strong> và <strong>category</strong> hỗ trợ khớp theo Tên hiển
+                  thị, Slug hoặc ID đã có trong hệ thống ({brands.length} thương hiệu,{" "}
+                  {categories.length} danh mục).
+                </p>
+              </div>
+
+              {/* Header Error */}
+              {parsedCsv.headerError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  <span>{parsedCsv.headerError}</span>
+                </div>
+              )}
+
+              {/* Progress Counter */}
+              {csvProgress.total > 0 && (
+                <div className="rounded-xl border border-[#e6d5c5] bg-[#faf5f0] p-4">
+                  <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[#3d2e24]">
+                    <span className="flex items-center gap-2">
+                      {csvImporting && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#b86b4b]" />}
+                      <span>
+                        Đã nhập {csvProgress.completed}/{csvProgress.total} sản phẩm
+                      </span>
+                    </span>
+                    <span>
+                      {Math.round((csvProgress.completed / csvProgress.total) * 100)}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#e6d5c5]">
+                    <div
+                      className="h-full rounded-full bg-[#b86b4b] transition-all duration-300"
+                      style={{
+                        width: `${Math.round((csvProgress.completed / csvProgress.total) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Preview Table */}
+              {parsedCsv.rows.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[#3d2e24]">
+                      Xem trước dữ liệu ({parsedCsv.rows.length} dòng)
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      <StatusBadge tone="success">Hợp lệ: {validCsvRows.length}</StatusBadge>
+                      {invalidCsvRowsCount > 0 && (
+                        <StatusBadge tone="danger">Lỗi: {invalidCsvRowsCount}</StatusBadge>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-72 overflow-auto rounded-xl border border-[#efe2d4]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 border-b border-[#efe2d4] bg-[#faf5f0] text-[11px] font-semibold text-[#6e5a4f]">
+                        <tr>
+                          <th className="px-3 py-2">Dòng</th>
+                          <th className="px-3 py-2">SKU</th>
+                          <th className="px-3 py-2">Sản phẩm</th>
+                          <th className="px-3 py-2">Thương hiệu / Danh mục</th>
+                          <th className="px-3 py-2 text-right">Giá bán</th>
+                          <th className="px-3 py-2">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#efe2d4]/70 bg-white">
+                        {parsedCsv.rows.map((row) => {
+                          const hasValidationError = row.errors.length > 0;
+                          const importResult = csvResults[row.rowNumber];
+                          return (
+                            <tr
+                              key={row.rowNumber}
+                              className={
+                                hasValidationError
+                                  ? "bg-red-50/60"
+                                  : importResult?.status === "error"
+                                    ? "bg-red-50/40"
+                                    : importResult?.status === "success"
+                                      ? "bg-emerald-50/40"
+                                      : ""
+                              }
+                            >
+                              <td className="px-3 py-2 font-mono text-[11px] text-[#7c685c]">
+                                #{row.rowNumber}
+                              </td>
+                              <td className="px-3 py-2 font-mono font-semibold text-[#3d2e24]">
+                                {row.sku || "—"}
+                              </td>
+                              <td className="max-w-[200px] truncate px-3 py-2 font-medium text-[#1e1b18]">
+                                {row.name || "—"}
+                              </td>
+                              <td className="px-3 py-2 text-[11px] text-[#5c493e]">
+                                <div>{row.resolvedBrandLabel || "—"}</div>
+                                <div className="text-[#8c7568]">{row.resolvedCategorySlug || "—"}</div>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-[#3d2e24]">
+                                {row.price.toLocaleString("vi-VN")} ₫
+                              </td>
+                              <td className="px-3 py-2">
+                                {hasValidationError ? (
+                                  <div className="text-[11px] font-medium text-red-700">
+                                    {row.errors.join("; ")}
+                                  </div>
+                                ) : importResult ? (
+                                  <StatusBadge
+                                    tone={importResult.status === "success" ? "success" : "danger"}
+                                  >
+                                    {importResult.message}
+                                  </StatusBadge>
+                                ) : (
+                                  <StatusBadge tone="accent">Sẵn sàng nhập</StatusBadge>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#efe2d4] bg-[#faf5f0] px-6 py-4">
+              <span className="text-xs text-[#6e5a4f]">
+                Các dòng lỗi sẽ tự động được bỏ qua; dòng hợp lệ được gửi tuần tự lên máy chủ.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={csvImporting}
+                  onClick={() => setCsvModalOpen(false)}
+                  className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  disabled={csvImporting || validCsvRows.length === 0 || Boolean(parsedCsv.headerError)}
+                  onClick={() => {
+                    void runBulkCsvImport();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#3d2e24] px-5 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {csvImporting ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>
+                        Đang nhập ({csvProgress.completed}/{csvProgress.total})…
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Nhập {validCsvRows.length} sản phẩm hợp lệ</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

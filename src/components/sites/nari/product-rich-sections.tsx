@@ -1,6 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  BadgeCheck,
+  CheckCircle2,
+  Loader2,
+  MessageSquare,
+  PenLine,
+  Star,
+} from "lucide-react";
 import { getRichProductDetail } from "@/lib/product-details";
 import { findCatalogProduct, categories } from "@/lib/catalog";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
@@ -19,23 +29,175 @@ export interface ProductRichSectionsProps {
   liveCatalog?: LiveCatalogOverridesState;
 }
 
+interface DisplayReviewItem extends ProductReviewItem {
+  isVerifiedPurchase?: boolean;
+  adminReply?: string;
+}
+
+interface LiveRatingStarBucket {
+  star: number;
+  count: number;
+  description: string;
+}
+
+interface LiveRatingSummaryResponse {
+  average: number;
+  totalCount: number;
+  stars: LiveRatingStarBucket[];
+}
+
+interface LiveReviewApiRecord {
+  id: string;
+  productId: string;
+  userId: string;
+  orderId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  isVerifiedPurchase: boolean;
+  status: "published" | "hidden";
+  adminReply: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface LiveQuestionApiRecord {
+  id: string;
+  productId: string;
+  userId: string | null;
+  authorName: string;
+  question: string;
+  answer: string;
+  answeredBy: string;
+  answeredAt: string | null;
+  status: "published" | "hidden";
+  createdAt: string;
+}
+
+interface ReviewsGetApiResponse {
+  ok?: boolean;
+  success?: boolean;
+  ratingSummary?: LiveRatingSummaryResponse;
+  reviews?: LiveReviewApiRecord[];
+  questions?: LiveQuestionApiRecord[];
+  code?: string;
+  error?: string;
+}
+
+interface ReviewPostApiResponse {
+  ok?: boolean;
+  success?: boolean;
+  review?: LiveReviewApiRecord;
+  ratingSummary?: LiveRatingSummaryResponse;
+  question?: LiveQuestionApiRecord;
+  code?: string;
+  error?: string;
+}
+
+type FeedbackNotice = {
+  type: "success" | "error";
+  text: string;
+  requireLogin?: boolean;
+} | null;
+
+const STAR_LABELS = [
+  "Không hài lòng",
+  "Chưa hài lòng",
+  "Bình thường",
+  "Hài lòng",
+  "Rất hài lòng",
+] as const;
+
+function createEmptySummary(): ProductRatingSummary {
+  return {
+    average: 0,
+    totalCount: 0,
+    stars: [5, 4, 3, 2, 1].map((star) => ({
+      star,
+      count: 0,
+      description: STAR_LABELS[star - 1],
+    })),
+    reviews: [],
+  };
+}
+
+function mapLiveReview(record: LiveReviewApiRecord): DisplayReviewItem {
+  return {
+    id: record.id,
+    author: record.authorName,
+    rating: record.rating,
+    comment: record.comment,
+    createdAt: record.createdAt,
+    isVerifiedPurchase: record.isVerifiedPurchase,
+    adminReply: record.adminReply || undefined,
+  };
+}
+
+function mapLiveQuestion(record: LiveQuestionApiRecord): ProductCommentItem {
+  const hasAnswer = Boolean(record.answer && record.answer.trim());
+  return {
+    id: record.id,
+    author: record.authorName,
+    content: record.question,
+    createdAt: record.createdAt,
+    likeCount: 0,
+    replies: hasAnswer
+      ? [
+          {
+            id: `${record.id}-reply`,
+            author: record.answeredBy?.trim() || "Chuyên viên Nari Home",
+            content: record.answer,
+            createdAt: record.answeredAt || record.createdAt,
+            isAdmin: true,
+          },
+        ]
+      : [],
+  };
+}
+
+function formatViDate(raw: string): string {
+  if (/^\d{9,10}$/.test(String(raw))) {
+    return new Date(Number(raw) * 1000).toLocaleDateString("vi-VN");
+  }
+  if (!Number.isNaN(Date.parse(raw))) {
+    return new Date(raw).toLocaleDateString("vi-VN");
+  }
+  return raw;
+}
+
 export function ProductRichSections({
   slug,
   productName,
   sourceUrl,
   liveCatalog,
 }: ProductRichSectionsProps) {
+  const isPostgresCatalog = liveCatalog?.source === "postgres";
+
   // 1. Resolve product detail: try rich snapshot, then fall back to catalog product
   const rawDetail: ProductDetailData | null = getRichProductDetail(slug, liveCatalog);
 
-  const detail: ProductDetailData = (() => {
+  const detail: ProductDetailData = useMemo(() => {
     if (rawDetail) return rawDetail;
 
-    if (liveCatalog?.source === "postgres") return { slug, name: productName || slug, brand: "", category: "", price: 0, old: 0, sale: 0, images: [], specs: [], isSample: false };
+    if (isPostgresCatalog) {
+      return {
+        slug,
+        name: productName || slug,
+        brand: "",
+        category: "",
+        price: 0,
+        old: 0,
+        sale: 0,
+        images: [],
+        specs: [],
+        isSample: false,
+      };
+    }
+
     const catalogItem = findCatalogProduct(slug, liveCatalog);
     if (catalogItem) {
       const matchedCategoryName =
-        categories.find(c => c[1] === catalogItem.category)?.[0] ||
+        categories.find((c) => c[1] === catalogItem.category)?.[0] ||
         catalogItem.category ||
         "Chăm sóc da & Làm đẹp";
 
@@ -167,26 +329,28 @@ export function ProductRichSections({
       sourceUrl: `https://narihome.io.vn/san-pham/${slug}`,
       isSample: false,
     };
-  })();
+  }, [rawDetail, isPostgresCatalog, slug, productName, liveCatalog]);
 
   const name = productName || detail.name;
   const officialUrl = sourceUrl || detail.sourceUrl || `https://narihome.io.vn/san-pham/${slug}`;
   const specs = detail.specs || [];
 
-  // State
+  // UI tab & filter state
   const [selectedStarFilter, setSelectedStarFilter] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"desc" | "ingredients" | "guide">("desc");
   const [isDescExpanded, setIsDescExpanded] = useState(false);
 
-  // Reviews state with real-time addition
-  const [reviewsList] = useState<ProductReviewItem[]>(
-    () => detail.ratingSummary?.reviews || []
+  // Live reviews & Q&A state (hydrated from PostgreSQL API on mount)
+  const [reviewsList, setReviewsList] = useState<DisplayReviewItem[]>(
+    () => detail.ratingSummary?.reviews || [],
   );
-  const [ratingSummaryState] = useState<ProductRatingSummary | undefined>(
-    () => detail.ratingSummary
+  const [ratingSummaryState, setRatingSummaryState] = useState<ProductRatingSummary>(
+    () => detail.ratingSummary || createEmptySummary(),
   );
-
-  type FeedbackNotice = { type: "success" | "error"; text: string } | null;
+  const [commentsList, setCommentsList] = useState<ProductCommentItem[]>(
+    () => detail.comments || [],
+  );
+  const [liveSynced, setLiveSynced] = useState(false);
 
   // Review Form state
   const [showReviewForm, setShowReviewForm] = useState(false);
@@ -196,11 +360,6 @@ export function ProductRichSections({
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [reviewNotice, setReviewNotice] = useState<FeedbackNotice>(null);
 
-  // Q&A Comments state with real-time addition
-  const [commentsList] = useState<ProductCommentItem[]>(
-    () => detail.comments || []
-  );
-
   // Q&A Form state
   const [showQaForm, setShowQaForm] = useState(false);
   const [qaAuthor, setQaAuthor] = useState("");
@@ -208,40 +367,139 @@ export function ProductRichSections({
   const [qaSubmitting, setQaSubmitting] = useState(false);
   const [qaNotice, setQaNotice] = useState<FeedbackNotice>(null);
 
-  // Filter reviews by star if selected
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/products/${encodeURIComponent(slug)}/reviews`, {
+          cache: "no-store",
+        });
+        if (!response.ok || cancelled) return;
+        const data: ReviewsGetApiResponse = await response.json().catch(() => ({}));
+        if (cancelled || data.ok !== true) return;
+
+        const liveReviews = Array.isArray(data.reviews) ? data.reviews.map(mapLiveReview) : [];
+        const liveQuestions = Array.isArray(data.questions)
+          ? data.questions.map(mapLiveQuestion)
+          : [];
+        const liveSummary = data.ratingSummary;
+
+        if (
+          liveSummary &&
+          (isPostgresCatalog || liveSummary.totalCount > 0 || liveReviews.length > 0)
+        ) {
+          setRatingSummaryState({
+            average: liveSummary.average,
+            totalCount: liveSummary.totalCount,
+            stars: liveSummary.stars,
+            reviews: liveReviews,
+          });
+          setReviewsList(liveReviews);
+        }
+
+        if (isPostgresCatalog || liveQuestions.length > 0) {
+          setCommentsList(liveQuestions);
+        }
+
+        setLiveSynced(true);
+      } catch {
+        // Keep initial snapshot data gracefully if live endpoint is unreachable.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, isPostgresCatalog]);
+
   const filteredReviews =
     selectedStarFilter === null
       ? reviewsList
-      : reviewsList.filter(r => r.rating === selectedStarFilter);
-
-  async function submitFeedback(type: "review" | "comment", payload: Record<string, string | number>) {
-    const response = await fetch(`/api/products/${encodeURIComponent(slug)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type, ...payload }),
-    });
-    if (!response.ok) throw new Error("Dịch vụ gửi đánh giá và câu hỏi hiện chưa khả dụng. Nội dung chưa được gửi; vui lòng thử lại sau.");
-    const result: unknown = await response.json();
-    if (!result || typeof result !== "object" || !("success" in result) || result.success !== true) {
-      throw new Error("Máy chủ chưa xác nhận tiếp nhận nội dung. Vui lòng thử lại sau.");
-    }
-  }
+      : reviewsList.filter((r) => r.rating === selectedStarFilter);
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (reviewSubmitting || !reviewAuthor.trim() || !reviewComment.trim()) return;
+    if (reviewSubmitting || !reviewComment.trim()) return;
     setReviewSubmitting(true);
     setReviewNotice(null);
+
     try {
-      await submitFeedback("review", { author: reviewAuthor.trim(), rating: reviewRating, comment: reviewComment.trim() });
-      setReviewNotice({ type: "success", text: "Máy chủ đã tiếp nhận đánh giá để xử lý." });
+      const response = await fetch(`/api/products/${encodeURIComponent(slug)}/reviews`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "review",
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+          authorName: reviewAuthor.trim(),
+        }),
+      });
+      const result: ReviewPostApiResponse = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.ok !== true) {
+        if (response.status === 401 || result.code === "AUTHENTICATION_REQUIRED") {
+          setReviewNotice({
+            type: "error",
+            text:
+              result.error ||
+              "Vui lòng đăng nhập tài khoản Nari Home để gửi đánh giá cho sản phẩm đã mua.",
+            requireLogin: true,
+          });
+          return;
+        }
+        if (response.status === 403 && result.code === "REVIEW_PURCHASE_REQUIRED") {
+          setReviewNotice({
+            type: "error",
+            text:
+              result.error ||
+              "Bạn chỉ có thể gửi đánh giá sau khi đơn hàng chứa sản phẩm này đã được giao thành công.",
+          });
+          return;
+        }
+        if (response.status === 409 && result.code === "REVIEW_ALREADY_SUBMITTED") {
+          setReviewNotice({
+            type: "error",
+            text:
+              result.error ||
+              "Bạn đã gửi đánh giá cho sản phẩm này trong đơn hàng đã mua.",
+          });
+          return;
+        }
+        setReviewNotice({
+          type: "error",
+          text:
+            result.error ||
+            "Chưa thể gửi đánh giá lúc này. Vui lòng kiểm tra thông tin và thử lại.",
+        });
+        return;
+      }
+
+      if (result.review) {
+        const mapped = mapLiveReview(result.review);
+        setReviewsList((prev) => [mapped, ...prev.filter((item) => item.id !== mapped.id)]);
+      }
+      if (result.ratingSummary) {
+        const summary = result.ratingSummary;
+        setRatingSummaryState((prev) => ({
+          average: summary.average,
+          totalCount: summary.totalCount,
+          stars: summary.stars,
+          reviews: prev.reviews,
+        }));
+      }
+
+      setReviewNotice({
+        type: "success",
+        text: "Cảm ơn bạn! Đánh giá đã mua hàng của bạn đã được ghi nhận và hiển thị ngay.",
+      });
       setReviewAuthor("");
       setReviewComment("");
+      setReviewRating(5);
       setShowReviewForm(false);
-    } catch (error) {
+    } catch {
       setReviewNotice({
         type: "error",
-        text: error instanceof Error ? error.message : "Không thể kết nối. Đánh giá chưa được gửi.",
+        text: "Không thể kết nối tới máy chủ. Đánh giá chưa được gửi, vui lòng thử lại.",
       });
     } finally {
       setReviewSubmitting(false);
@@ -253,16 +511,48 @@ export function ProductRichSections({
     if (qaSubmitting || !qaAuthor.trim() || !qaQuestion.trim()) return;
     setQaSubmitting(true);
     setQaNotice(null);
+
     try {
-      await submitFeedback("comment", { author: qaAuthor.trim(), content: qaQuestion.trim() });
-      setQaNotice({ type: "success", text: "Máy chủ đã tiếp nhận câu hỏi để xử lý." });
+      const response = await fetch(`/api/products/${encodeURIComponent(slug)}/reviews`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "question",
+          question: qaQuestion.trim(),
+          authorName: qaAuthor.trim(),
+        }),
+      });
+      const result: ReviewPostApiResponse = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.ok !== true) {
+        setQaNotice({
+          type: "error",
+          text:
+            result.error ||
+            "Chưa thể gửi câu hỏi lúc này. Vui lòng kiểm tra nội dung (tối thiểu 5 ký tự) và thử lại.",
+        });
+        return;
+      }
+
+      if (result.question) {
+        const mappedQuestion = mapLiveQuestion(result.question);
+        setCommentsList((prev) => [
+          mappedQuestion,
+          ...prev.filter((item) => item.id !== mappedQuestion.id),
+        ]);
+      }
+
+      setQaNotice({
+        type: "success",
+        text: "Câu hỏi của bạn đã được gửi thành công! Chuyên viên Nari Home sẽ phản hồi sớm nhất.",
+      });
       setQaAuthor("");
       setQaQuestion("");
       setShowQaForm(false);
-    } catch (error) {
+    } catch {
       setQaNotice({
         type: "error",
-        text: error instanceof Error ? error.message : "Không thể kết nối. Câu hỏi chưa được gửi.",
+        text: "Không thể kết nối tới máy chủ. Câu hỏi chưa được gửi, vui lòng thử lại.",
       });
     } finally {
       setQaSubmitting(false);
@@ -278,17 +568,24 @@ export function ProductRichSections({
           style={{
             background: "#fff",
             padding: 20,
-            borderRadius: 8,
-            border: "1px solid #e5e7eb",
+            borderRadius: 12,
+            border: "1px solid #e6d5c5",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-            <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#1f2937" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 16,
+            }}
+          >
+            <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#3d2e24" }}>
               Thông số sản phẩm
             </h3>
             {detail.sku && (
-              <span style={{ fontSize: 12, color: "#6b7280" }}>
-                Mã sản phẩm (SKU): <strong>{detail.sku}</strong>
+              <span style={{ fontSize: 12, color: "#6e5a4f" }}>
+                Mã sản phẩm (SKU): <strong style={{ color: "#3d2e24" }}>{detail.sku}</strong>
               </span>
             )}
           </div>
@@ -306,8 +603,8 @@ export function ProductRichSections({
                 <tr
                   key={spec.label + index}
                   style={{
-                    background: index % 2 === 0 ? "#f9fafb" : "#ffffff",
-                    borderBottom: "1px solid #eee",
+                    background: index % 2 === 0 ? "#faf5f0" : "#ffffff",
+                    borderBottom: "1px solid #f0e4d8",
                   }}
                 >
                   <td
@@ -315,12 +612,12 @@ export function ProductRichSections({
                       width: "35%",
                       padding: "10px 14px",
                       fontWeight: 600,
-                      color: "#4b5563",
+                      color: "#5c493e",
                     }}
                   >
                     {spec.label}
                   </td>
-                  <td style={{ padding: "10px 14px", color: "#1f2937" }}>
+                  <td style={{ padding: "10px 14px", color: "#3d2e24" }}>
                     {spec.value || "—"}
                   </td>
                 </tr>
@@ -330,18 +627,18 @@ export function ProductRichSections({
         </section>
       )}
 
-      {/* 3. DESCRIPTION, INGREDIENTS & USAGE GUIDE */}
+      {/* 2. DESCRIPTION, INGREDIENTS & USAGE GUIDE */}
       {(detail.overviewHtml || detail.ingredientsText || detail.usageText) && (
         <section
           aria-label="Mô tả và Hướng dẫn sử dụng"
           style={{
             background: "#fff",
             padding: 20,
-            borderRadius: 8,
-            border: "1px solid #e5e7eb",
+            borderRadius: 12,
+            border: "1px solid #e6d5c5",
           }}
         >
-          <div style={{ display: "flex", gap: 12, borderBottom: "2px solid #f3f4f6", marginBottom: 16 }}>
+          <div style={{ display: "flex", gap: 12, borderBottom: "2px solid #f6ece3", marginBottom: 16 }}>
             {detail.overviewHtml && (
               <button
                 type="button"
@@ -350,10 +647,10 @@ export function ProductRichSections({
                   padding: "10px 16px",
                   fontSize: 14,
                   fontWeight: activeTab === "desc" ? "bold" : "normal",
-                  color: activeTab === "desc" ? "#3d2e24" : "#6b7280",
+                  color: activeTab === "desc" ? "#3d2e24" : "#6e5a4f",
                   border: "none",
                   background: "none",
-                  borderBottom: activeTab === "desc" ? "2px solid #3d2e24" : "2px solid transparent",
+                  borderBottom: activeTab === "desc" ? "2px solid #b86b4b" : "2px solid transparent",
                   marginBottom: -2,
                   cursor: "pointer",
                 }}
@@ -369,10 +666,10 @@ export function ProductRichSections({
                   padding: "10px 16px",
                   fontSize: 14,
                   fontWeight: activeTab === "ingredients" ? "bold" : "normal",
-                  color: activeTab === "ingredients" ? "#3d2e24" : "#6b7280",
+                  color: activeTab === "ingredients" ? "#3d2e24" : "#6e5a4f",
                   border: "none",
                   background: "none",
-                  borderBottom: activeTab === "ingredients" ? "2px solid #3d2e24" : "2px solid transparent",
+                  borderBottom: activeTab === "ingredients" ? "2px solid #b86b4b" : "2px solid transparent",
                   marginBottom: -2,
                   cursor: "pointer",
                 }}
@@ -388,10 +685,10 @@ export function ProductRichSections({
                   padding: "10px 16px",
                   fontSize: 14,
                   fontWeight: activeTab === "guide" ? "bold" : "normal",
-                  color: activeTab === "guide" ? "#3d2e24" : "#6b7280",
+                  color: activeTab === "guide" ? "#3d2e24" : "#6e5a4f",
                   border: "none",
                   background: "none",
-                  borderBottom: activeTab === "guide" ? "2px solid #3d2e24" : "2px solid transparent",
+                  borderBottom: activeTab === "guide" ? "2px solid #b86b4b" : "2px solid transparent",
                   marginBottom: -2,
                   cursor: "pointer",
                 }}
@@ -408,7 +705,7 @@ export function ProductRichSections({
               position: "relative",
               fontSize: 14,
               lineHeight: 1.8,
-              color: "#374151",
+              color: "#3d2e24",
             }}
           >
             {activeTab === "desc" && detail.overviewHtml && (
@@ -452,7 +749,7 @@ export function ProductRichSections({
               style={{
                 background: "#faf5f0",
                 color: "#3d2e24",
-                border: "1px solid #d4beaa",
+                border: "1px solid #e6d5c5",
                 padding: "8px 24px",
                 borderRadius: 20,
                 fontSize: 13,
@@ -460,409 +757,67 @@ export function ProductRichSections({
                 cursor: "pointer",
               }}
             >
-              {isDescExpanded ? "Thu gọn nội dung ▲" : "Xem toàn bộ nội dung ▼"}
+              {isDescExpanded ? "Thu gọn nội dung" : "Xem toàn bộ nội dung"}
             </button>
           </div>
         </section>
       )}
 
-      {/* 4. RATING BREAKDOWN & REVIEWS */}
+      {/* 3. RATING BREAKDOWN & VERIFIED REVIEWS */}
       <div id="product-reviews" />
-      {ratingSummaryState && (
-        <section
-          aria-label="Đánh giá từ khách hàng"
-          style={{
-            background: "#fff",
-            padding: 20,
-            borderRadius: 8,
-            border: "1px solid #e5e7eb",
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
-            <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#1f2937" }}>
-              Đánh giá từ khách hàng ({ratingSummaryState.totalCount} lượt đánh giá)
-            </h3>
-            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-              <button
-                type="button"
-                onClick={() => setShowReviewForm(!showReviewForm)}
-                style={{
-                  background: showReviewForm ? "#f3f4f6" : "#3d2e24",
-                  color: showReviewForm ? "#374151" : "#ffffff",
-                  border: "1px solid #3d2e24",
-                  padding: "7px 16px",
-                  borderRadius: 6,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                ✍️ {showReviewForm ? "Đóng biểu mẫu" : "Viết đánh giá nhận xét"}
-              </button>
-              <a
-                href={officialUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  fontSize: 12,
-                  color: "#b86b4b",
-                  fontWeight: 500,
-                  textDecoration: "underline",
-                }}
-              >
-                Nari Home ↗
-              </a>
-            </div>
-          </div>
-
-          {/* Interactive Review Form */}
-          {showReviewForm && (
-            <form
-              onSubmit={handleReviewSubmit}
-              style={{
-                background: "#f8fafc",
-                border: "1px solid #cbd5e1",
-                borderRadius: 8,
-                padding: 18,
-                marginBottom: 20,
-                display: "grid",
-                gap: 12,
-              }}
-            >
-              <h4 style={{ margin: 0, fontSize: 14, fontWeight: "bold", color: "#1e293b" }}>
-                Viết đánh giá cho {name}
-              </h4>
-
-              {/* Star selection */}
-              <div>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#334155", marginBottom: 6 }}>
-                  Đánh giá của bạn:
-                </label>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  {[1, 2, 3, 4, 5].map(star => (
-                    <button
-                      type="button"
-                      key={star}
-                      onClick={() => setReviewRating(star)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        fontSize: 24,
-                        cursor: "pointer",
-                        color: star <= reviewRating ? "#e8a000" : "#cbd5e1",
-                        padding: 0,
-                      }}
-                      title={`${star} sao`}
-                    >
-                      ★
-                    </button>
-                  ))}
-                  <span style={{ fontSize: 13, color: "#64748b", marginLeft: 8 }}>
-                    ({reviewRating} / 5 sao - {["Không hài lòng", "Chưa hài lòng", "Bình thường", "Hài lòng", "Rất hài lòng"][reviewRating - 1]})
-                  </span>
-                </div>
-              </div>
-
-              {/* Name input */}
-              <div>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  Họ và tên của bạn:
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ví dụ: Nguyễn Minh Thảo"
-                  value={reviewAuthor}
-                  onChange={e => setReviewAuthor(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "8px 12px",
-                    borderRadius: 6,
-                    border: "1px solid #cbd5e1",
-                    fontSize: 13,
-                    boxSizing: "border-box",
-                  }}
-                />
-              </div>
-
-              {/* Comment text */}
-              <div>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                  Nội dung nhận xét:
-                </label>
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Hãy chia sẻ trải nghiệm về hiệu quả, mùi hương, kết cấu, độ lành tính của sản phẩm..."
-                  value={reviewComment}
-                  onChange={e => setReviewComment(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "8px 12px",
-                    borderRadius: 6,
-                    border: "1px solid #cbd5e1",
-                    fontSize: 13,
-                    boxSizing: "border-box",
-                    resize: "vertical",
-                  }}
-                />
-              </div>
-
-              <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  onClick={() => setShowReviewForm(false)}
-                  style={{
-                    padding: "7px 16px",
-                    borderRadius: 6,
-                    border: "1px solid #cbd5e1",
-                    background: "#fff",
-                    color: "#475569",
-                    fontSize: 13,
-                    cursor: "pointer",
-                  }}
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={reviewSubmitting}
-                  style={{
-                    padding: "7px 20px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#3d2e24",
-                    color: "#fff",
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: reviewSubmitting ? "not-allowed" : "pointer",
-                    opacity: reviewSubmitting ? 0.7 : 1,
-                  }}
-                >
-                  {reviewSubmitting ? "Đang gửi..." : "Gửi đánh giá"}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {reviewNotice && (
-            <div
-              style={{
-                padding: "10px 14px",
-                background: reviewNotice.type === "error" ? "#fef2f2" : "#f0fdf4",
-                border:
-                  reviewNotice.type === "error"
-                    ? "1px solid #fecaca"
-                    : "1px solid #86efac",
-                color: reviewNotice.type === "error" ? "#991b1b" : "#166534",
-                borderRadius: 6,
-                fontSize: 13,
-                marginBottom: 16,
-              }}
-            >
-              <span role={reviewNotice.type === "error" ? "alert" : "status"}>
-                {reviewNotice.text}
-              </span>
-            </div>
-          )}
-
-          {/* Rating score & Star breakdown */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "180px 1fr",
-              gap: 20,
-              padding: "16px 20px",
-              background: "#fafafa",
-              borderRadius: 8,
-              alignItems: "center",
-              marginBottom: 20,
-            }}
-          >
-            <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 44, fontWeight: "bold", color: "#e8a000", lineHeight: 1 }}>
-                {ratingSummaryState.average.toFixed(1)}
-              </div>
-              <div style={{ color: "#e8a000", fontSize: 18, margin: "6px 0" }}>★★★★★</div>
-              <div style={{ fontSize: 12, color: "#6b7280" }}>
-                {ratingSummaryState.totalCount} đánh giá thực tế
-              </div>
-            </div>
-
-            {/* Star bars */}
-            <div style={{ display: "grid", gap: 6 }}>
-              {(ratingSummaryState.stars || []).map(s => {
-                const percent =
-                  ratingSummaryState.totalCount > 0
-                    ? (s.count / ratingSummaryState.totalCount) * 100
-                    : 0;
-                return (
-                  <div
-                    key={s.star}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      fontSize: 12,
-                      cursor: "pointer",
-                    }}
-                    onClick={() =>
-                      setSelectedStarFilter(selectedStarFilter === s.star ? null : s.star)
-                    }
-                  >
-                    <span style={{ width: 44, textAlign: "right" }}>{s.star} sao</span>
-                    <div
-                      style={{
-                        flex: 1,
-                        height: 8,
-                        background: "#e5e7eb",
-                        borderRadius: 4,
-                        overflow: "hidden",
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${percent}%`,
-                          height: "100%",
-                          background: "#e8a000",
-                          borderRadius: 4,
-                        }}
-                      />
-                    </div>
-                    <span style={{ width: 32, color: "#6b7280" }}>{s.count}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Star Filter Pills */}
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-            <button
-              type="button"
-              onClick={() => setSelectedStarFilter(null)}
-              style={{
-                padding: "6px 14px",
-                borderRadius: 16,
-                fontSize: 12,
-                border: "1px solid #ddd",
-                background: selectedStarFilter === null ? "#3d2e24" : "#fff",
-                color: selectedStarFilter === null ? "#fff" : "#374151",
-                cursor: "pointer",
-              }}
-            >
-              Tất cả ({ratingSummaryState.totalCount})
-            </button>
-            {[5, 4, 3, 2, 1].map(star => {
-              const count = ratingSummaryState.stars?.find(s => s.star === star)?.count || 0;
-              return (
-                <button
-                  type="button"
-                  key={star}
-                  onClick={() => setSelectedStarFilter(selectedStarFilter === star ? null : star)}
-                  style={{
-                    padding: "6px 14px",
-                    borderRadius: 16,
-                    fontSize: 12,
-                    border: "1px solid #ddd",
-                    background: selectedStarFilter === star ? "#3d2e24" : "#fff",
-                    color: selectedStarFilter === star ? "#fff" : "#374151",
-                    cursor: "pointer",
-                  }}
-                >
-                  {star} sao ({count})
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Review List */}
-          <div style={{ display: "grid", gap: 14 }}>
-            {filteredReviews.length > 0 ? (
-              filteredReviews.map(review => (
-                <div
-                  key={review.id}
-                  style={{
-                    padding: 14,
-                    border: "1px solid #f3f4f6",
-                    borderRadius: 6,
-                    background: "#fff",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <strong style={{ fontSize: 13, color: "#1f2937" }}>{review.author}</strong>
-                      <span style={{ color: "#e8a000", fontSize: 12 }}>
-                        {"★".repeat(review.rating)}{"☆".repeat(Math.max(0, 5 - review.rating))}
-                      </span>
-                    </div>
-                    {review.createdAt && (
-                      <span style={{ fontSize: 11, color: "#9ca3af" }}>
-                        {/^\d{9,10}$/.test(String(review.createdAt))
-                          ? new Date(Number(review.createdAt) * 1000).toLocaleDateString("vi-VN")
-                          : !Number.isNaN(Date.parse(review.createdAt))
-                          ? new Date(review.createdAt).toLocaleDateString("vi-VN")
-                          : review.createdAt}
-                      </span>
-                    )}
-                  </div>
-                  <p style={{ margin: "6px 0", fontSize: 13, color: "#374151", lineHeight: 1.5 }}>
-                    {review.comment}
-                  </p>
-                  {review.answer && (
-                    <div
-                      style={{
-                        marginTop: 10,
-                        padding: 10,
-                        background: "#f0fdf4",
-                        borderLeft: "3px solid #3d2e24",
-                        borderRadius: 4,
-                        fontSize: 12,
-                        color: "#166534",
-                      }}
-                    >
-                      <strong style={{ display: "block", marginBottom: 2 }}>Phản hồi từ Nari Home:</strong>
-                      <div dangerouslySetInnerHTML={{ __html: review.answer }} />
-                    </div>
-                  )}
-                </div>
-              ))
-            ) : (
-              <p style={{ fontSize: 13, color: "#6b7280", textAlign: "center", padding: 20 }}>
-                Chưa có đánh giá nào cho mức sao này.
-              </p>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* 5. Q&A / COMMENTS SECTION */}
       <section
-        aria-label="Hỏi đáp về sản phẩm"
+        aria-label="Đánh giá từ khách hàng"
         style={{
           background: "#fff",
           padding: 20,
-          borderRadius: 8,
-          border: "1px solid #e5e7eb",
+          borderRadius: 12,
+          border: "1px solid #e6d5c5",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
-          <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#1f2937" }}>
-            Hỏi đáp về sản phẩm ({commentsList.length} câu hỏi)
-          </h3>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 16,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#3d2e24" }}>
+              Đánh giá từ khách hàng ({ratingSummaryState.totalCount} lượt đánh giá)
+            </h3>
+            {liveSynced && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "#3d2e24",
+                  background: "#f6ece3",
+                  border: "1px solid #e6d5c5",
+                  borderRadius: 999,
+                  padding: "2px 10px",
+                }}
+              >
+                <BadgeCheck className="h-3.5 w-3.5 text-[#b86b4b]" />
+                Xác thực mua hàng
+              </span>
+            )}
+          </div>
           <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
             <button
               type="button"
-              onClick={() => setShowQaForm(!showQaForm)}
+              onClick={() => setShowReviewForm(!showReviewForm)}
               style={{
-                background: showQaForm ? "#f3f4f6" : "#3d2e24",
-                color: showQaForm ? "#374151" : "#ffffff",
+                background: showReviewForm ? "#f6ece3" : "#3d2e24",
+                color: showReviewForm ? "#3d2e24" : "#faf5f0",
                 border: "1px solid #3d2e24",
                 padding: "7px 16px",
-                borderRadius: 6,
+                borderRadius: 8,
                 fontSize: 13,
                 fontWeight: 600,
                 cursor: "pointer",
@@ -871,7 +826,549 @@ export function ProductRichSections({
                 gap: 6,
               }}
             >
-              💬 {showQaForm ? "Đóng câu hỏi" : "Đặt câu hỏi về sản phẩm"}
+              <PenLine className="h-3.5 w-3.5" />
+              {showReviewForm ? "Đóng biểu mẫu" : "Viết đánh giá nhận xét"}
+            </button>
+            <a
+              href={officialUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                fontSize: 12,
+                color: "#b86b4b",
+                fontWeight: 500,
+                textDecoration: "underline",
+              }}
+            >
+              Nari Home ↗
+            </a>
+          </div>
+        </div>
+
+        {/* Interactive Review Form */}
+        {showReviewForm && (
+          <form
+            onSubmit={handleReviewSubmit}
+            style={{
+              background: "#faf5f0",
+              border: "1px solid #e6d5c5",
+              borderRadius: 10,
+              padding: 18,
+              marginBottom: 20,
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div>
+              <h4 style={{ margin: 0, fontSize: 14, fontWeight: "bold", color: "#3d2e24" }}>
+                Viết đánh giá cho {name}
+              </h4>
+              <p style={{ margin: "4px 0 0", fontSize: 12, color: "#6e5a4f" }}>
+                Dành cho khách hàng đã đăng nhập và nhận hàng thành công tại Nari Home.
+              </p>
+            </div>
+
+            {/* Star selection */}
+            <div>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#3d2e24",
+                  marginBottom: 6,
+                }}
+              >
+                Đánh giá của bạn:
+              </label>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    type="button"
+                    key={star}
+                    onClick={() => setReviewRating(star)}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      cursor: "pointer",
+                      padding: 2,
+                      color: star <= reviewRating ? "#b86b4b" : "#d9c5b2",
+                    }}
+                    title={`${star} sao`}
+                    aria-label={`Chọn ${star} sao`}
+                  >
+                    <Star
+                      className="h-6 w-6"
+                      fill={star <= reviewRating ? "#b86b4b" : "none"}
+                    />
+                  </button>
+                ))}
+                <span style={{ fontSize: 13, color: "#6e5a4f", marginLeft: 8 }}>
+                  ({reviewRating} / 5 sao — {STAR_LABELS[reviewRating - 1]})
+                </span>
+              </div>
+            </div>
+
+            {/* Name input */}
+            <div>
+              <label
+                htmlFor="pdp-review-author"
+                style={{
+                  display: "block",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#3d2e24",
+                  marginBottom: 4,
+                }}
+              >
+                Tên hiển thị (không bắt buộc — mặc định theo tài khoản):
+              </label>
+              <input
+                id="pdp-review-author"
+                type="text"
+                maxLength={120}
+                placeholder="Ví dụ: Nguyễn Minh Thảo"
+                value={reviewAuthor}
+                onChange={(e) => setReviewAuthor(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid #e6d5c5",
+                  background: "#fff",
+                  color: "#3d2e24",
+                  fontSize: 13,
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+
+            {/* Comment text */}
+            <div>
+              <label
+                htmlFor="pdp-review-comment"
+                style={{
+                  display: "block",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#3d2e24",
+                  marginBottom: 4,
+                }}
+              >
+                Nội dung nhận xét (tối thiểu 5 ký tự):
+              </label>
+              <textarea
+                id="pdp-review-comment"
+                required
+                minLength={5}
+                maxLength={2000}
+                rows={3}
+                placeholder="Hãy chia sẻ trải nghiệm về hiệu quả, mùi hương, kết cấu, độ lành tính của sản phẩm..."
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid #e6d5c5",
+                  background: "#fff",
+                  color: "#3d2e24",
+                  fontSize: 13,
+                  boxSizing: "border-box",
+                  resize: "vertical",
+                }}
+              />
+            </div>
+
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setShowReviewForm(false)}
+                style={{
+                  padding: "7px 16px",
+                  borderRadius: 8,
+                  border: "1px solid #e6d5c5",
+                  background: "#fff",
+                  color: "#3d2e24",
+                  fontSize: 13,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                }}
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={reviewSubmitting}
+                style={{
+                  padding: "7px 20px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: "#3d2e24",
+                  color: "#faf5f0",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: reviewSubmitting ? "not-allowed" : "pointer",
+                  opacity: reviewSubmitting ? 0.7 : 1,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                {reviewSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {reviewSubmitting ? "Đang gửi..." : "Gửi đánh giá"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {reviewNotice && (
+          <div
+            style={{
+              padding: "12px 14px",
+              background: reviewNotice.type === "error" ? "#fff5f2" : "#faf5f0",
+              border:
+                reviewNotice.type === "error"
+                  ? "1px solid #e5a999"
+                  : "1px solid #d4beaa",
+              color: reviewNotice.type === "error" ? "#8c2d19" : "#3d2e24",
+              borderRadius: 8,
+              fontSize: 13,
+              marginBottom: 16,
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+              {reviewNotice.type === "error" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#b86b4b]" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#3d2e24]" />
+              )}
+              <span role={reviewNotice.type === "error" ? "alert" : "status"}>
+                {reviewNotice.text}
+              </span>
+            </div>
+            {reviewNotice.requireLogin && (
+              <Link
+                href="/tai-khoan"
+                style={{
+                  background: "#3d2e24",
+                  color: "#faf5f0",
+                  padding: "5px 12px",
+                  borderRadius: 6,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  textDecoration: "none",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                Đăng nhập ngay
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* Rating score & Star breakdown */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "180px 1fr",
+            gap: 20,
+            padding: "16px 20px",
+            background: "#faf5f0",
+            border: "1px solid #f0e4d8",
+            borderRadius: 10,
+            alignItems: "center",
+            marginBottom: 20,
+          }}
+        >
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: 42, fontWeight: "bold", color: "#b86b4b", lineHeight: 1 }}>
+              {ratingSummaryState.average.toFixed(1)}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "center",
+                gap: 2,
+                color: "#b86b4b",
+                margin: "8px 0 6px",
+              }}
+            >
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Star
+                  key={star}
+                  className="h-4 w-4"
+                  fill={star <= Math.round(ratingSummaryState.average) ? "#b86b4b" : "none"}
+                />
+              ))}
+            </div>
+            <div style={{ fontSize: 12, color: "#6e5a4f" }}>
+              {ratingSummaryState.totalCount} đánh giá thực tế
+            </div>
+          </div>
+
+          {/* Star bars */}
+          <div style={{ display: "grid", gap: 6 }}>
+            {(ratingSummaryState.stars || []).map((s) => {
+              const percent =
+                ratingSummaryState.totalCount > 0
+                  ? (s.count / ratingSummaryState.totalCount) * 100
+                  : 0;
+              return (
+                <div
+                  key={s.star}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 12,
+                    cursor: "pointer",
+                    color: "#3d2e24",
+                  }}
+                  onClick={() =>
+                    setSelectedStarFilter(selectedStarFilter === s.star ? null : s.star)
+                  }
+                >
+                  <span style={{ width: 44, textAlign: "right", fontWeight: 500 }}>
+                    {s.star} sao
+                  </span>
+                  <div
+                    style={{
+                      flex: 1,
+                      height: 8,
+                      background: "#e6d5c5",
+                      borderRadius: 4,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${percent}%`,
+                        height: "100%",
+                        background: "#b86b4b",
+                        borderRadius: 4,
+                      }}
+                    />
+                  </div>
+                  <span style={{ width: 32, color: "#6e5a4f" }}>{s.count}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Star Filter Pills */}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+          <button
+            type="button"
+            onClick={() => setSelectedStarFilter(null)}
+            style={{
+              padding: "6px 14px",
+              borderRadius: 16,
+              fontSize: 12,
+              fontWeight: 600,
+              border: "1px solid #e6d5c5",
+              background: selectedStarFilter === null ? "#3d2e24" : "#fff",
+              color: selectedStarFilter === null ? "#faf5f0" : "#3d2e24",
+              cursor: "pointer",
+            }}
+          >
+            Tất cả ({ratingSummaryState.totalCount})
+          </button>
+          {[5, 4, 3, 2, 1].map((star) => {
+            const count = ratingSummaryState.stars?.find((s) => s.star === star)?.count || 0;
+            return (
+              <button
+                type="button"
+                key={star}
+                onClick={() => setSelectedStarFilter(selectedStarFilter === star ? null : star)}
+                style={{
+                  padding: "6px 14px",
+                  borderRadius: 16,
+                  fontSize: 12,
+                  fontWeight: 500,
+                  border: "1px solid #e6d5c5",
+                  background: selectedStarFilter === star ? "#3d2e24" : "#fff",
+                  color: selectedStarFilter === star ? "#faf5f0" : "#3d2e24",
+                  cursor: "pointer",
+                }}
+              >
+                {star} sao ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Review List */}
+        <div style={{ display: "grid", gap: 14 }}>
+          {filteredReviews.length > 0 ? (
+            filteredReviews.map((review) => (
+              <div
+                key={review.id}
+                style={{
+                  padding: 16,
+                  border: "1px solid #efe2d4",
+                  borderRadius: 10,
+                  background: "#fff",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    marginBottom: 8,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 13, color: "#3d2e24" }}>{review.author}</strong>
+                    {review.isVerifiedPurchase && (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: "#3d2e24",
+                          background: "#f6ece3",
+                          border: "1px solid #e6d5c5",
+                          borderRadius: 999,
+                          padding: "2px 8px",
+                        }}
+                      >
+                        <BadgeCheck className="h-3.5 w-3.5 text-[#b86b4b]" />
+                        Đã mua hàng
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 2,
+                        color: "#b86b4b",
+                      }}
+                      aria-label={`${review.rating} trên 5 sao`}
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          className="h-3.5 w-3.5"
+                          fill={star <= review.rating ? "#b86b4b" : "none"}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                  {review.createdAt && (
+                    <span style={{ fontSize: 11, color: "#8c7568" }}>
+                      {formatViDate(review.createdAt)}
+                    </span>
+                  )}
+                </div>
+
+                <p style={{ margin: "6px 0", fontSize: 13, color: "#3d2e24", lineHeight: 1.6 }}>
+                  {review.comment}
+                </p>
+
+                {review.adminReply ? (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: "10px 12px",
+                      background: "#faf5f0",
+                      borderLeft: "3px solid #b86b4b",
+                      borderRadius: 6,
+                      fontSize: 12,
+                      color: "#3d2e24",
+                    }}
+                  >
+                    <strong style={{ display: "block", marginBottom: 4, color: "#3d2e24" }}>
+                      Phản hồi từ Nari Home:
+                    </strong>
+                    <p style={{ margin: 0, lineHeight: 1.5 }}>{review.adminReply}</p>
+                  </div>
+                ) : (
+                  review.answer && (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: "10px 12px",
+                        background: "#faf5f0",
+                        borderLeft: "3px solid #b86b4b",
+                        borderRadius: 6,
+                        fontSize: 12,
+                        color: "#3d2e24",
+                      }}
+                    >
+                      <strong style={{ display: "block", marginBottom: 4, color: "#3d2e24" }}>
+                        Phản hồi từ Nari Home:
+                      </strong>
+                      <div dangerouslySetInnerHTML={{ __html: review.answer }} />
+                    </div>
+                  )
+                )}
+              </div>
+            ))
+          ) : (
+            <p style={{ fontSize: 13, color: "#6e5a4f", textAlign: "center", padding: 20 }}>
+              {selectedStarFilter === null
+                ? "Chưa có đánh giá nào cho sản phẩm này. Hãy là khách hàng đầu tiên chia sẻ trải nghiệm!"
+                : "Chưa có đánh giá nào cho mức sao này."}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* 4. Q&A / COMMENTS SECTION */}
+      <section
+        aria-label="Hỏi đáp về sản phẩm"
+        style={{
+          background: "#fff",
+          padding: 20,
+          borderRadius: 12,
+          border: "1px solid #e6d5c5",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 16,
+          }}
+        >
+          <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#3d2e24" }}>
+            Hỏi đáp về sản phẩm ({commentsList.length} câu hỏi)
+          </h3>
+          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+            <button
+              type="button"
+              onClick={() => setShowQaForm(!showQaForm)}
+              style={{
+                background: showQaForm ? "#f6ece3" : "#3d2e24",
+                color: showQaForm ? "#3d2e24" : "#faf5f0",
+                border: "1px solid #3d2e24",
+                padding: "7px 16px",
+                borderRadius: 8,
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              {showQaForm ? "Đóng câu hỏi" : "Đặt câu hỏi về sản phẩm"}
             </button>
             <a
               href={officialUrl}
@@ -894,34 +1391,47 @@ export function ProductRichSections({
           <form
             onSubmit={handleQaSubmit}
             style={{
-              background: "#f8fafc",
-              border: "1px solid #cbd5e1",
-              borderRadius: 8,
+              background: "#faf5f0",
+              border: "1px solid #e6d5c5",
+              borderRadius: 10,
               padding: 18,
               marginBottom: 20,
               display: "grid",
               gap: 12,
             }}
           >
-            <h4 style={{ margin: 0, fontSize: 14, fontWeight: "bold", color: "#1e293b" }}>
+            <h4 style={{ margin: 0, fontSize: 14, fontWeight: "bold", color: "#3d2e24" }}>
               Gửi câu hỏi về {name}
             </h4>
 
             <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
+              <label
+                htmlFor="pdp-qa-author"
+                style={{
+                  display: "block",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#3d2e24",
+                  marginBottom: 4,
+                }}
+              >
                 Họ và tên của bạn:
               </label>
               <input
+                id="pdp-qa-author"
                 type="text"
                 required
+                maxLength={120}
                 placeholder="Ví dụ: Hoàng Anh"
                 value={qaAuthor}
-                onChange={e => setQaAuthor(e.target.value)}
+                onChange={(e) => setQaAuthor(e.target.value)}
                 style={{
                   width: "100%",
                   padding: "8px 12px",
-                  borderRadius: 6,
-                  border: "1px solid #cbd5e1",
+                  borderRadius: 8,
+                  border: "1px solid #e6d5c5",
+                  background: "#fff",
+                  color: "#3d2e24",
                   fontSize: 13,
                   boxSizing: "border-box",
                 }}
@@ -929,20 +1439,34 @@ export function ProductRichSections({
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#334155", marginBottom: 4 }}>
-                Nội dung câu hỏi thắc mắc:
+              <label
+                htmlFor="pdp-qa-question"
+                style={{
+                  display: "block",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#3d2e24",
+                  marginBottom: 4,
+                }}
+              >
+                Nội dung câu hỏi thắc mắc (tối thiểu 5 ký tự):
               </label>
               <textarea
+                id="pdp-qa-question"
                 required
+                minLength={5}
+                maxLength={1000}
                 rows={3}
                 placeholder="Ví dụ: Sản phẩm có dùng được cho phụ nữ mang thai không? Thời gian giao hàng ở quận 1 mất bao lâu?..."
                 value={qaQuestion}
-                onChange={e => setQaQuestion(e.target.value)}
+                onChange={(e) => setQaQuestion(e.target.value)}
                 style={{
                   width: "100%",
                   padding: "8px 12px",
-                  borderRadius: 6,
-                  border: "1px solid #cbd5e1",
+                  borderRadius: 8,
+                  border: "1px solid #e6d5c5",
+                  background: "#fff",
+                  color: "#3d2e24",
                   fontSize: 13,
                   boxSizing: "border-box",
                   resize: "vertical",
@@ -956,11 +1480,12 @@ export function ProductRichSections({
                 onClick={() => setShowQaForm(false)}
                 style={{
                   padding: "7px 16px",
-                  borderRadius: 6,
-                  border: "1px solid #cbd5e1",
+                  borderRadius: 8,
+                  border: "1px solid #e6d5c5",
                   background: "#fff",
-                  color: "#475569",
+                  color: "#3d2e24",
                   fontSize: 13,
+                  fontWeight: 500,
                   cursor: "pointer",
                 }}
               >
@@ -971,16 +1496,20 @@ export function ProductRichSections({
                 disabled={qaSubmitting}
                 style={{
                   padding: "7px 20px",
-                  borderRadius: 6,
+                  borderRadius: 8,
                   border: "none",
                   background: "#3d2e24",
-                  color: "#fff",
+                  color: "#faf5f0",
                   fontSize: 13,
                   fontWeight: 600,
                   cursor: qaSubmitting ? "not-allowed" : "pointer",
                   opacity: qaSubmitting ? 0.7 : 1,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
                 }}
               >
+                {qaSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {qaSubmitting ? "Đang gửi..." : "Gửi câu hỏi"}
               </button>
             </div>
@@ -991,94 +1520,106 @@ export function ProductRichSections({
         {qaNotice && (
           <div
             style={{
-              padding: "10px 14px",
-              background: qaNotice.type === "error" ? "#fef2f2" : "#f0fdf4",
+              padding: "12px 14px",
+              background: qaNotice.type === "error" ? "#fff5f2" : "#faf5f0",
               border:
                 qaNotice.type === "error"
-                  ? "1px solid #fecaca"
-                  : "1px solid #86efac",
-              color: qaNotice.type === "error" ? "#991b1b" : "#166534",
-              borderRadius: 6,
+                  ? "1px solid #e5a999"
+                  : "1px solid #d4beaa",
+              color: qaNotice.type === "error" ? "#8c2d19" : "#3d2e24",
+              borderRadius: 8,
               fontSize: 13,
               marginBottom: 16,
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 8,
             }}
           >
-            <span role={qaNotice.type === "error" ? "alert" : "status"}>
-              {qaNotice.text}
-            </span>
+            {qaNotice.type === "error" ? (
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#b86b4b]" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#3d2e24]" />
+            )}
+            <span role={qaNotice.type === "error" ? "alert" : "status"}>{qaNotice.text}</span>
           </div>
         )}
 
-        <div style={{ display: "grid", gap: 16 }}>
+        <div style={{ display: "grid", gap: 14 }}>
           {commentsList.length > 0 ? (
-            commentsList.map(c => (
+            commentsList.map((c) => (
               <div
                 key={c.id}
                 style={{
-                  padding: 14,
-                  border: "1px solid #f3f4f6",
-                  borderRadius: 6,
+                  padding: 16,
+                  border: "1px solid #efe2d4",
+                  borderRadius: 10,
                   background: "#fff",
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <strong style={{ fontSize: 13, color: "#1f2937" }}>{c.author}</strong>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: 6,
+                  }}
+                >
+                  <strong style={{ fontSize: 13, color: "#3d2e24" }}>{c.author}</strong>
                   {c.createdAt && (
-                    <span style={{ fontSize: 11, color: "#9ca3af" }}>
-                      {/^\d{9,10}$/.test(String(c.createdAt))
-                        ? new Date(Number(c.createdAt) * 1000).toLocaleDateString("vi-VN")
-                        : !Number.isNaN(Date.parse(c.createdAt))
-                        ? new Date(c.createdAt).toLocaleDateString("vi-VN")
-                        : c.createdAt}
+                    <span style={{ fontSize: 11, color: "#8c7568" }}>
+                      {formatViDate(c.createdAt)}
                     </span>
                   )}
                 </div>
-                <p style={{ margin: "6px 0", fontSize: 13, color: "#374151", lineHeight: 1.5 }}>
+                <p style={{ margin: "6px 0", fontSize: 13, color: "#3d2e24", lineHeight: 1.6 }}>
                   {c.content}
                 </p>
 
-                {/* Sub-replies */}
+                {/* Sub-replies / Official Answer */}
                 {c.replies && c.replies.length > 0 && (
                   <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
-                    {c.replies.map(reply => (
+                    {c.replies.map((reply) => (
                       <div
                         key={reply.id}
                         style={{
                           padding: "10px 12px",
-                          background: reply.isAdmin ? "#f0fdf4" : "#f9fafb",
-                          borderLeft: reply.isAdmin ? "3px solid #3d2e24" : "3px solid #d1d5db",
-                          borderRadius: 4,
+                          background: reply.isAdmin ? "#faf5f0" : "#f6ece3",
+                          borderLeft: reply.isAdmin ? "3px solid #b86b4b" : "3px solid #d4beaa",
+                          borderRadius: 6,
                           fontSize: 12,
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-                          <strong style={{ color: reply.isAdmin ? "#166534" : "#374151" }}>
-                            {reply.author}
-                          </strong>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            marginBottom: 4,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <strong style={{ color: "#3d2e24" }}>{reply.author}</strong>
                           {reply.isAdmin && (
                             <span
                               style={{
                                 background: "#3d2e24",
-                                color: "#fff",
+                                color: "#faf5f0",
                                 fontSize: 10,
-                                padding: "1px 6px",
-                                borderRadius: 8,
+                                fontWeight: 600,
+                                padding: "1px 7px",
+                                borderRadius: 999,
                               }}
                             >
                               Quản trị viên
                             </span>
                           )}
                           {reply.createdAt && (
-                            <span style={{ fontSize: 11, color: "#9ca3af", marginLeft: "auto" }}>
-                              {/^\d{9,10}$/.test(String(reply.createdAt))
-                                ? new Date(Number(reply.createdAt) * 1000).toLocaleDateString("vi-VN")
-                                : !Number.isNaN(Date.parse(reply.createdAt))
-                                ? new Date(reply.createdAt).toLocaleDateString("vi-VN")
-                                : reply.createdAt}
+                            <span style={{ fontSize: 11, color: "#8c7568", marginLeft: "auto" }}>
+                              {formatViDate(reply.createdAt)}
                             </span>
                           )}
                         </div>
-                        <p style={{ margin: 0, color: "#374151", lineHeight: 1.4 }}>
+                        <p style={{ margin: 0, color: "#3d2e24", lineHeight: 1.5 }}>
                           {reply.content}
                         </p>
                       </div>
@@ -1088,7 +1629,7 @@ export function ProductRichSections({
               </div>
             ))
           ) : (
-            <p style={{ fontSize: 13, color: "#6b7280", textAlign: "center", padding: 20 }}>
+            <p style={{ fontSize: 13, color: "#6e5a4f", textAlign: "center", padding: 20 }}>
               Chưa có câu hỏi nào. Hãy là người đầu tiên đặt câu hỏi về sản phẩm này!
             </p>
           )}

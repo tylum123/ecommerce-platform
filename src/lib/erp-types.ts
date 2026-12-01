@@ -49,8 +49,12 @@ export interface ErpBranchSummary {
   id: string;
   code: string;
   name: string;
+  address?: string;
   city: string;
   district: string;
+  phone?: string;
+  supportsNowfree2h?: boolean;
+  isActive?: boolean;
 }
 
 export interface InventoryRecord {
@@ -123,12 +127,16 @@ export interface ErpOrderRecord {
   items: ErpOrderItem[];
   subtotal: number;
   shippingFee: number;
+  discountAmount?: number;
   total: number;
   status: ErpOrderStatus;
   statusLabel: string;
   deliveryType: string;
   paymentMethod: string;
   paymentStatus: PaymentStatus;
+  paymentReference?: string;
+  shippingCarrier?: string;
+  trackingCode?: string;
   branchId: string | null;
   branchName: string;
   assignedStaffCode: string;

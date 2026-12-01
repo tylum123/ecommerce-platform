@@ -30,6 +30,13 @@ import {
   Lock,
   Eye,
   EyeOff,
+  Plus,
+  Trash2,
+  Star,
+  ShoppingCart,
+  Clock,
+  ArrowUpRight,
+  ArrowDownRight,
 } from "lucide-react";
 import { Header } from "@/components/sites/nari/header";
 import { Footer } from "@/components/sites/nari/footer";
@@ -48,16 +55,261 @@ import type {
 } from "@/lib/customer-types";
 import type { ErpOrderStatus, PaymentStatus, UserTier } from "@/lib/erp-types";
 import {
+  VIETNAM_LOCATIONS,
   getCustomerMenuLinks,
   readLocation,
   clearLocation,
   formatLocationShort,
+  isNariNowDistrict,
   LOCATION_CHANGE_EVENT,
 } from "@/lib/campaigns-location";
-import { readCart } from "@/lib/cart";
-import { money } from "@/lib/catalog";
+import { addToCart, readCart } from "@/lib/cart";
+import { findCatalogProduct, money } from "@/lib/catalog";
+import { getNewArrivals } from "@/lib/new-arrivals";
 import { AUTH_CHANGE_EVENT, clearAuthSession } from "@/lib/auth";
 import { logoutProviderSession } from "@/lib/session-capabilities";
+
+interface CustomerAddressItem {
+  id: string;
+  label: string;
+  recipientName: string;
+  recipientPhone: string;
+  province: string;
+  district: string;
+  ward: string;
+  streetAddress: string;
+  fullAddress: string;
+  isDefault: boolean;
+}
+
+interface CustomerWishlistEntry {
+  productSlug: string;
+  createdAt: string;
+}
+
+interface WishlistProductMeta {
+  slug: string;
+  name: string;
+  brand: string;
+  price: number | null;
+  image?: string;
+}
+
+interface LoyaltyLedgerItem {
+  id: string;
+  orderId: string | null;
+  deltaPoints: number;
+  balanceAfter: number;
+  reason: string;
+  createdAt: string;
+}
+
+interface PortalVoucherItem {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: "percent" | "fixed";
+  discountValue: number;
+  maxDiscountAmount: number | null;
+  minOrderAmount: number;
+  usageLimit: number | null;
+  usedCount: number;
+  endsAt: string | null;
+}
+
+const LOCAL_WISHLIST_KEYS = ["nari-wishlist", "nari-favorites"] as const;
+
+function readLocalFavoriteSlugs(): string[] {
+  if (typeof window === "undefined") return [];
+  const slugs = new Set<string>();
+  for (const storageKey of LOCAL_WISHLIST_KEYS) {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      for (const entry of parsed) {
+        if (typeof entry === "string" && entry.trim()) {
+          slugs.add(entry.trim().toLowerCase());
+        } else if (entry && typeof entry === "object") {
+          const obj = entry as Record<string, unknown>;
+          const candidate =
+            typeof obj.productSlug === "string"
+              ? obj.productSlug
+              : typeof obj.slug === "string"
+                ? obj.slug
+                : "";
+          if (candidate.trim()) slugs.add(candidate.trim().toLowerCase());
+        }
+      }
+    } catch {
+      // Ignore malformed local favorites
+    }
+  }
+  return Array.from(slugs);
+}
+
+function removeLocalFavoriteSlug(slug: string): void {
+  if (typeof window === "undefined") return;
+  const target = slug.trim().toLowerCase();
+  for (const storageKey of LOCAL_WISHLIST_KEYS) {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      const next = parsed.filter((entry) => {
+        if (typeof entry === "string") return entry.trim().toLowerCase() !== target;
+        if (entry && typeof entry === "object") {
+          const obj = entry as Record<string, unknown>;
+          const candidate =
+            typeof obj.productSlug === "string"
+              ? obj.productSlug
+              : typeof obj.slug === "string"
+                ? obj.slug
+                : "";
+          return candidate.trim().toLowerCase() !== target;
+        }
+        return true;
+      });
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+}
+
+function formatDateShort(iso: string | null): string {
+  if (!iso) return "Không giới hạn";
+  const d = new Date(iso);
+  if (!Number.isFinite(d.valueOf())) return iso;
+  return d.toLocaleDateString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
+function humanizeSlug(slug: string): string {
+  return slug
+    .replace(/\.html$/i, "")
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function resolveLocalProductMeta(slug: string): WishlistProductMeta | null {
+  const catalogMatch = findCatalogProduct(slug);
+  if (catalogMatch) {
+    return {
+      slug: catalogMatch.slug,
+      name: catalogMatch.name,
+      brand: catalogMatch.brand,
+      price: catalogMatch.price,
+      image: catalogMatch.image,
+    };
+  }
+  const arrivalMatch = getNewArrivals().find((item) => item.slug === slug);
+  if (arrivalMatch) {
+    return {
+      slug: arrivalMatch.slug,
+      name: arrivalMatch.name,
+      brand: arrivalMatch.brand,
+      price: arrivalMatch.numericPrice,
+      image: arrivalMatch.detail?.images[0] || arrivalMatch.image,
+    };
+  }
+  return null;
+}
+
+function parseAddressesPayload(raw: unknown): CustomerAddressItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: CustomerAddressItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.id !== "string" || !obj.id) continue;
+    items.push({
+      id: obj.id,
+      label: typeof obj.label === "string" && obj.label ? obj.label : "Nhà riêng",
+      recipientName: typeof obj.recipientName === "string" ? obj.recipientName : "",
+      recipientPhone: typeof obj.recipientPhone === "string" ? obj.recipientPhone : "",
+      province: typeof obj.province === "string" ? obj.province : "",
+      district: typeof obj.district === "string" ? obj.district : "",
+      ward: typeof obj.ward === "string" ? obj.ward : "",
+      streetAddress: typeof obj.streetAddress === "string" ? obj.streetAddress : "",
+      fullAddress: typeof obj.fullAddress === "string" ? obj.fullAddress : "",
+      isDefault: obj.isDefault === true,
+    });
+  }
+  return items;
+}
+
+function parseWishlistPayload(raw: unknown): CustomerWishlistEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const items: CustomerWishlistEntry[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const slug =
+      typeof obj.productSlug === "string"
+        ? obj.productSlug
+        : typeof obj.slug === "string"
+          ? obj.slug
+          : "";
+    if (!slug) continue;
+    items.push({
+      productSlug: slug,
+      createdAt: typeof obj.createdAt === "string" ? obj.createdAt : "",
+    });
+  }
+  return items;
+}
+
+function parseLoyaltyLedgerPayload(raw: unknown): LoyaltyLedgerItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: LoyaltyLedgerItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.id !== "string" || !obj.id) continue;
+    items.push({
+      id: obj.id,
+      orderId: typeof obj.orderId === "string" ? obj.orderId : null,
+      deltaPoints: typeof obj.deltaPoints === "number" ? obj.deltaPoints : 0,
+      balanceAfter: typeof obj.balanceAfter === "number" ? obj.balanceAfter : 0,
+      reason: typeof obj.reason === "string" ? obj.reason : "Cập nhật điểm thưởng",
+      createdAt: typeof obj.createdAt === "string" ? obj.createdAt : "",
+    });
+  }
+  return items;
+}
+
+function parseVouchersPayload(raw: unknown): PortalVoucherItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: PortalVoucherItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.code !== "string" || !obj.code) continue;
+    items.push({
+      id: typeof obj.id === "string" ? obj.id : obj.code,
+      code: obj.code,
+      title: typeof obj.title === "string" ? obj.title : obj.code,
+      description: typeof obj.description === "string" ? obj.description : "",
+      discountType: obj.discountType === "percent" ? "percent" : "fixed",
+      discountValue: typeof obj.discountValue === "number" ? obj.discountValue : 0,
+      maxDiscountAmount:
+        typeof obj.maxDiscountAmount === "number" ? obj.maxDiscountAmount : null,
+      minOrderAmount: typeof obj.minOrderAmount === "number" ? obj.minOrderAmount : 0,
+      usageLimit: typeof obj.usageLimit === "number" ? obj.usageLimit : null,
+      usedCount: typeof obj.usedCount === "number" ? obj.usedCount : 0,
+      endsAt: typeof obj.endsAt === "string" ? obj.endsAt : null,
+    });
+  }
+  return items;
+}
 
 interface CustomerPortalViewProps {
   initialSection?: string;
@@ -256,6 +508,42 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const [passwordSuccessMsg, setPasswordSuccessMsg] = useState("");
   const [passwordErrorMsg, setPasswordErrorMsg] = useState("");
 
+  // Tab: so-dia-chi (3-level address book synced with PostgreSQL)
+  const [addresses, setAddresses] = useState<CustomerAddressItem[]>([]);
+  const [addressesLoaded, setAddressesLoaded] = useState(false);
+  const [addressesError, setAddressesError] = useState("");
+  const [showAddAddressForm, setShowAddAddressForm] = useState(false);
+  const [addrLabelInput, setAddrLabelInput] = useState("Nhà riêng");
+  const [addrRecipientName, setAddrRecipientName] = useState("");
+  const [addrRecipientPhone, setAddrRecipientPhone] = useState("");
+  const [addrProvince, setAddrProvince] = useState("");
+  const [addrDistrict, setAddrDistrict] = useState("");
+  const [addrWard, setAddrWard] = useState("");
+  const [addrStreet, setAddrStreet] = useState("");
+  const [addrIsDefault, setAddrIsDefault] = useState(false);
+  const [addressMutationBusy, setAddressMutationBusy] = useState(false);
+  const [addressActionId, setAddressActionId] = useState<string | null>(null);
+
+  // Tab: yeu-thich (Wishlist synced with PostgreSQL + merged local favorites)
+  const [wishlistItems, setWishlistItems] = useState<CustomerWishlistEntry[]>([]);
+  const [wishlistLoaded, setWishlistLoaded] = useState(false);
+  const [wishlistError, setWishlistError] = useState("");
+  const [wishlistMetaMap, setWishlistMetaMap] = useState<Record<string, WishlistProductMeta>>({});
+  const [removingWishlistSlug, setRemovingWishlistSlug] = useState<string | null>(null);
+
+  // Tab: diem-thuong (Loyalty ledger & tier summary from /api/customer/loyalty)
+  const [loyaltyLedger, setLoyaltyLedger] = useState<LoyaltyLedgerItem[]>([]);
+  const [loyaltyVndPerPoint, setLoyaltyVndPerPoint] = useState<number>(10_000);
+  const [loyaltyLedgerLoaded, setLoyaltyLedgerLoaded] = useState(false);
+  const [loyaltyLedgerError, setLoyaltyLedgerError] = useState("");
+
+  // Tab: uu-dai (Public active vouchers from PostgreSQL /api/vouchers)
+  const [vouchers, setVouchers] = useState<PortalVoucherItem[]>([]);
+  const [vouchersLoaded, setVouchersLoaded] = useState(false);
+  const [vouchersError, setVouchersError] = useState("");
+  const [copiedVoucherCode, setCopiedVoucherCode] = useState<string | null>(null);
+  const voucherCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const faqs = useMemo(
     () => [
       {
@@ -333,8 +621,465 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       window.removeEventListener("demo-cart-change", syncLocalUi);
       window.removeEventListener("storage", syncLocalUi);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (voucherCopyTimerRef.current) clearTimeout(voucherCopyTimerRef.current);
     };
   }, []);
+
+  // Load 3-level address book from /api/customer/addresses when tab is active
+  useEffect(() => {
+    if (!profile || activeSection !== "so-dia-chi") return;
+    const controller = new AbortController();
+
+    fetch("/api/customer/addresses", { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        const data: unknown = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+        if (!res.ok || !obj?.ok) {
+          setAddressesError(
+            typeof obj?.error === "string" && obj.error
+              ? obj.error
+              : "Chưa thể tải sổ địa chỉ lúc này.",
+          );
+          setAddressesLoaded(true);
+          return;
+        }
+        setAddresses(parseAddressesPayload(obj.addresses));
+        setAddressesError("");
+        setAddressesLoaded(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setAddressesError("Không thể kết nối máy chủ để tải sổ địa chỉ.");
+          setAddressesLoaded(true);
+        }
+      });
+
+    return () => controller.abort();
+  }, [profile, activeSection]);
+
+  // Load wishlist from /api/customer/wishlist and merge any local favorites
+  useEffect(() => {
+    if (!profile || activeSection !== "yeu-thich") return;
+    const controller = new AbortController();
+
+    async function loadWishlistAndMerge() {
+      try {
+        const res = await fetch("/api/customer/wishlist", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data: unknown = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+
+        let dbItems: CustomerWishlistEntry[] = [];
+        if (res.ok && obj?.ok) {
+          dbItems = parseWishlistPayload(obj.items);
+          setWishlistError("");
+        } else {
+          setWishlistError(
+            typeof obj?.error === "string" && obj.error
+              ? obj.error
+              : "Không thể tải danh sách yêu thích lúc này.",
+          );
+        }
+
+        const existingSlugs = new Set(dbItems.map((item) => item.productSlug.toLowerCase()));
+        const localSlugs = readLocalFavoriteSlugs();
+        const missingLocal = localSlugs.filter((slug) => !existingSlugs.has(slug));
+
+        if (missingLocal.length > 0 && res.ok && obj?.ok) {
+          const syncedEntries: CustomerWishlistEntry[] = [];
+          for (const slug of missingLocal.slice(0, 20)) {
+            if (controller.signal.aborted) return;
+            try {
+              const postRes = await fetch("/api/customer/wishlist", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ productSlug: slug }),
+                signal: controller.signal,
+              });
+              const postData: unknown = await postRes.json().catch(() => null);
+              if (postRes.ok && postData && typeof postData === "object") {
+                const postObj = postData as Record<string, unknown>;
+                const itemObj =
+                  postObj.item && typeof postObj.item === "object"
+                    ? (postObj.item as Record<string, unknown>)
+                    : null;
+                syncedEntries.push({
+                  productSlug:
+                    typeof itemObj?.productSlug === "string" ? itemObj.productSlug : slug,
+                  createdAt:
+                    typeof itemObj?.createdAt === "string"
+                      ? itemObj.createdAt
+                      : new Date().toISOString(),
+                });
+                existingSlugs.add(slug);
+              }
+            } catch {
+              // Ignore individual local favorite sync failures
+            }
+          }
+          if (syncedEntries.length > 0) {
+            dbItems = [...syncedEntries, ...dbItems];
+          }
+        } else if (missingLocal.length > 0 && (!res.ok || !obj?.ok)) {
+          // Graceful local fallback if DB table isn't available yet
+          const fallbackItems = missingLocal.map((slug) => ({
+            productSlug: slug,
+            createdAt: "",
+          }));
+          dbItems = [...dbItems, ...fallbackItems];
+        }
+
+        if (controller.signal.aborted) return;
+        setWishlistItems(dbItems);
+        setWishlistLoaded(true);
+
+        // Enrich product details for each wishlist slug
+        const nextMeta: Record<string, WishlistProductMeta> = {};
+        const slugsToFetch: string[] = [];
+        for (const item of dbItems) {
+          const localMeta = resolveLocalProductMeta(item.productSlug);
+          if (localMeta) {
+            nextMeta[item.productSlug] = localMeta;
+          } else {
+            slugsToFetch.push(item.productSlug);
+          }
+        }
+        if (Object.keys(nextMeta).length > 0) {
+          setWishlistMetaMap((prev) => ({ ...prev, ...nextMeta }));
+        }
+
+        if (slugsToFetch.length > 0) {
+          const fetchedResults = await Promise.all(
+            slugsToFetch.slice(0, 16).map(async (slug) => {
+              try {
+                const prodRes = await fetch(`/api/products/${encodeURIComponent(slug)}`, {
+                  cache: "no-store",
+                  signal: controller.signal,
+                });
+                if (!prodRes.ok) return null;
+                const prodData: unknown = await prodRes.json().catch(() => null);
+                if (!prodData || typeof prodData !== "object") return null;
+                const prodObj = prodData as Record<string, unknown>;
+                const detail =
+                  prodObj.product && typeof prodObj.product === "object"
+                    ? (prodObj.product as Record<string, unknown>)
+                    : prodObj;
+                if (typeof detail.name !== "string" || !detail.name) return null;
+                const imagesArr = Array.isArray(detail.images) ? detail.images : [];
+                const firstImage =
+                  typeof detail.image === "string" && detail.image
+                    ? detail.image
+                    : typeof imagesArr[0] === "string"
+                      ? imagesArr[0]
+                      : undefined;
+                return {
+                  slug,
+                  name: detail.name,
+                  brand: typeof detail.brand === "string" ? detail.brand : "Nari Home",
+                  price: typeof detail.price === "number" ? detail.price : null,
+                  image: firstImage,
+                } satisfies WishlistProductMeta;
+              } catch {
+                return null;
+              }
+            }),
+          );
+          if (controller.signal.aborted) return;
+          const fetchedMap: Record<string, WishlistProductMeta> = {};
+          for (const entry of fetchedResults) {
+            if (entry) fetchedMap[entry.slug] = entry;
+          }
+          if (Object.keys(fetchedMap).length > 0) {
+            setWishlistMetaMap((prev) => ({ ...prev, ...fetchedMap }));
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setWishlistError("Không thể kết nối máy chủ để tải danh sách yêu thích.");
+          setWishlistLoaded(true);
+        }
+      }
+    }
+
+    void loadWishlistAndMerge();
+    return () => controller.abort();
+  }, [profile, activeSection]);
+
+  // Load loyalty tier details & ledger history from /api/customer/loyalty
+  useEffect(() => {
+    if (!profile || activeSection !== "diem-thuong") return;
+    const controller = new AbortController();
+
+    fetch("/api/customer/loyalty?limit=50", { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        const data: unknown = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+        if (!res.ok || !obj?.ok) {
+          setLoyaltyLedgerError(
+            typeof obj?.error === "string" && obj.error
+              ? obj.error
+              : "Không thể tải lịch sử điểm thưởng lúc này.",
+          );
+          setLoyaltyLedgerLoaded(true);
+          return;
+        }
+        const loyaltyObj =
+          obj.loyalty && typeof obj.loyalty === "object"
+            ? (obj.loyalty as Record<string, unknown>)
+            : null;
+        if (loyaltyObj) {
+          setLoyalty((prev) => ({
+            ...prev,
+            tier:
+              loyaltyObj.tier === "Member" ||
+              loyaltyObj.tier === "Silver" ||
+              loyaltyObj.tier === "Gold" ||
+              loyaltyObj.tier === "Diamond"
+                ? loyaltyObj.tier
+                : prev.tier,
+            points: typeof loyaltyObj.points === "number" ? loyaltyObj.points : prev.points,
+            nextTier:
+              loyaltyObj.nextTier === null ||
+              loyaltyObj.nextTier === "Member" ||
+              loyaltyObj.nextTier === "Silver" ||
+              loyaltyObj.nextTier === "Gold" ||
+              loyaltyObj.nextTier === "Diamond"
+                ? loyaltyObj.nextTier
+                : prev.nextTier,
+            pointsToNextTier:
+              typeof loyaltyObj.pointsToNextTier === "number"
+                ? loyaltyObj.pointsToNextTier
+                : prev.pointsToNextTier,
+          }));
+          if (typeof loyaltyObj.vndPerPoint === "number" && loyaltyObj.vndPerPoint > 0) {
+            setLoyaltyVndPerPoint(loyaltyObj.vndPerPoint);
+          }
+        }
+        setLoyaltyLedger(parseLoyaltyLedgerPayload(obj.ledger));
+        setLoyaltyLedgerError("");
+        setLoyaltyLedgerLoaded(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLoyaltyLedgerError("Không thể kết nối máy chủ để tải lịch sử điểm thưởng.");
+          setLoyaltyLedgerLoaded(true);
+        }
+      });
+
+    return () => controller.abort();
+  }, [profile, activeSection]);
+
+  // Load active public vouchers from /api/vouchers when uu-dai tab is active
+  useEffect(() => {
+    if (activeSection !== "uu-dai") return;
+    const controller = new AbortController();
+
+    fetch("/api/vouchers", { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        const data: unknown = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+        if (!res.ok || !obj?.ok) {
+          setVouchersError(
+            typeof obj?.error === "string" && obj.error
+              ? obj.error
+              : "Không thể tải danh sách ưu đãi lúc này.",
+          );
+          setVouchersLoaded(true);
+          return;
+        }
+        setVouchers(parseVouchersPayload(obj.vouchers));
+        setVouchersError("");
+        setVouchersLoaded(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setVouchersError("Không thể kết nối máy chủ để tải kho ưu đãi.");
+          setVouchersLoaded(true);
+        }
+      });
+
+    return () => controller.abort();
+  }, [activeSection]);
+
+  function openAddAddressForm() {
+    setAddrLabelInput("Nhà riêng");
+    setAddrRecipientName(profile?.fullName || "");
+    setAddrRecipientPhone(profile?.phone || "");
+    setAddrProvince("");
+    setAddrDistrict("");
+    setAddrWard("");
+    setAddrStreet("");
+    setAddrIsDefault(addresses.length === 0);
+    setShowAddAddressForm(true);
+    setSaveSuccessMsg("");
+    setSaveErrorMsg("");
+  }
+
+  async function handleCreateAddress(e: FormEvent) {
+    e.preventDefault();
+    if (addressMutationBusy) return;
+    setAddressMutationBusy(true);
+    setSaveSuccessMsg("");
+    setSaveErrorMsg("");
+    try {
+      const res = await fetch("/api/customer/addresses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: addrLabelInput.trim() || "Nhà riêng",
+          recipientName: addrRecipientName.trim(),
+          recipientPhone: addrRecipientPhone.trim(),
+          province: addrProvince.trim(),
+          district: addrDistrict.trim(),
+          ward: addrWard.trim(),
+          streetAddress: addrStreet.trim(),
+          isDefault: addrIsDefault,
+        }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+      if (!res.ok || !obj?.ok) {
+        setSaveErrorMsg(
+          typeof obj?.error === "string" && obj.error
+            ? obj.error
+            : "Không thể thêm địa chỉ giao hàng.",
+        );
+        return;
+      }
+      const createdList = parseAddressesPayload([obj.address]);
+      if (createdList.length > 0) {
+        const created = createdList[0];
+        setAddresses((prev) => {
+          const updated = created.isDefault
+            ? prev.map((item) => ({ ...item, isDefault: false }))
+            : prev;
+          return created.isDefault ? [created, ...updated] : [...updated, created];
+        });
+      }
+      setShowAddAddressForm(false);
+      setSaveSuccessMsg(
+        typeof obj.message === "string" ? obj.message : "Đã thêm địa chỉ giao hàng thành công.",
+      );
+    } catch {
+      setSaveErrorMsg("Lỗi kết nối máy chủ khi lưu địa chỉ mới.");
+    } finally {
+      setAddressMutationBusy(false);
+    }
+  }
+
+  async function handleSetDefaultAddress(addressId: string) {
+    if (addressActionId) return;
+    setAddressActionId(addressId);
+    setSaveSuccessMsg("");
+    setSaveErrorMsg("");
+    try {
+      const res = await fetch("/api/customer/addresses", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: addressId, isDefault: true }),
+      });
+      const data: unknown = await res.json().catch(() => null);
+      const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+      if (!res.ok || !obj?.ok) {
+        setSaveErrorMsg(
+          typeof obj?.error === "string" && obj.error
+            ? obj.error
+            : "Không thể đặt địa chỉ mặc định.",
+        );
+        return;
+      }
+      setAddresses((prev) => {
+        const next = prev.map((item) => ({ ...item, isDefault: item.id === addressId }));
+        next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+        return next;
+      });
+      setSaveSuccessMsg("Đã đặt địa chỉ giao hàng mặc định.");
+    } catch {
+      setSaveErrorMsg("Lỗi kết nối máy chủ khi cập nhật địa chỉ mặc định.");
+    } finally {
+      setAddressActionId(null);
+    }
+  }
+
+  async function handleDeleteAddress(addr: CustomerAddressItem) {
+    if (addressActionId) return;
+    if (!window.confirm(`Bạn có chắc chắn muốn xóa địa chỉ "${addr.label}"?`)) return;
+    setAddressActionId(addr.id);
+    setSaveSuccessMsg("");
+    setSaveErrorMsg("");
+    try {
+      const res = await fetch(`/api/customer/addresses?id=${encodeURIComponent(addr.id)}`, {
+        method: "DELETE",
+      });
+      const data: unknown = await res.json().catch(() => null);
+      const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+      if (!res.ok || !obj?.ok) {
+        setSaveErrorMsg(
+          typeof obj?.error === "string" && obj.error
+            ? obj.error
+            : "Không thể xóa địa chỉ giao hàng.",
+        );
+        return;
+      }
+      setAddresses((prev) => prev.filter((item) => item.id !== addr.id));
+      setSaveSuccessMsg("Đã xóa địa chỉ khỏi sổ địa chỉ.");
+    } catch {
+      setSaveErrorMsg("Lỗi kết nối máy chủ khi xóa địa chỉ.");
+    } finally {
+      setAddressActionId(null);
+    }
+  }
+
+  async function handleRemoveWishlist(slug: string) {
+    if (removingWishlistSlug) return;
+    setRemovingWishlistSlug(slug);
+    setSaveSuccessMsg("");
+    setSaveErrorMsg("");
+    try {
+      const res = await fetch(
+        `/api/customer/wishlist?productSlug=${encodeURIComponent(slug)}`,
+        { method: "DELETE" },
+      );
+      const data: unknown = await res.json().catch(() => null);
+      const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+      if (!res.ok || !obj?.ok) {
+        setSaveErrorMsg(
+          typeof obj?.error === "string" && obj.error
+            ? obj.error
+            : "Không thể xóa sản phẩm khỏi danh sách yêu thích.",
+        );
+        return;
+      }
+      removeLocalFavoriteSlug(slug);
+      setWishlistItems((prev) => prev.filter((item) => item.productSlug !== slug));
+      setSaveSuccessMsg("Đã xóa sản phẩm khỏi danh sách yêu thích.");
+    } catch {
+      setSaveErrorMsg("Lỗi kết nối máy chủ khi cập nhật danh sách yêu thích.");
+    } finally {
+      setRemovingWishlistSlug(null);
+    }
+  }
+
+  async function handleCopyVoucherCode(code: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      }
+      setCopiedVoucherCode(code);
+      if (voucherCopyTimerRef.current) clearTimeout(voucherCopyTimerRef.current);
+      voucherCopyTimerRef.current = setTimeout(() => {
+        setCopiedVoucherCode((prev) => (prev === code ? null : prev));
+      }, 2500);
+    } catch {
+      setSaveErrorMsg("Không thể sao chép mã ưu đãi tự động. Vui lòng sao chép thủ công.");
+    }
+  }
 
   async function handleLogout() {
     try {
@@ -1205,44 +1950,389 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                 )}
 
                 {activeSection === "so-dia-chi" && (
-                  <SectionCard
-                    title="Địa chỉ nhận hàng mặc định"
-                    description="Lưu địa chỉ nhận hàng mặc định vào hồ sơ của bạn trên PostgreSQL."
-                  >
-                    <form onSubmit={handleSaveAddress} className="space-y-4 max-w-xl">
-                      <div>
-                        <label
-                          htmlFor="portal-default-address"
-                          className="block text-xs font-semibold text-[#5c493e] mb-1.5"
-                        >
-                          Địa chỉ giao hàng mặc định
-                        </label>
-                        <textarea
-                          id="portal-default-address"
-                          rows={3}
-                          maxLength={500}
-                          value={addressInput}
-                          onChange={(e) => setAddressInput(e.target.value)}
-                          placeholder="Ví dụ: 71 Hoàng Hoa Thám, Phường 13, Quận Tân Bình, TP.HCM"
-                          className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2.5 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <div className="space-y-5">
+                    <SectionCard
+                      title="Sổ địa chỉ nhận hàng"
+                      description="Quản lý địa chỉ giao hàng 3 cấp được đồng bộ trực tiếp trên PostgreSQL để đặt hàng nhanh hơn."
+                      actions={
                         <button
-                          type="submit"
-                          disabled={saving}
-                          className="rounded-xl bg-[#3d2e24] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1e1b18] disabled:opacity-50"
+                          type="button"
+                          onClick={() =>
+                            showAddAddressForm
+                              ? setShowAddAddressForm(false)
+                              : openAddAddressForm()
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3.5 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-[#1e1b18]"
                         >
-                          {saving ? "Đang lưu..." : "Lưu địa chỉ mặc định"}
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{showAddAddressForm ? "Đóng biểu mẫu" : "Thêm địa chỉ mới"}</span>
                         </button>
+                      }
+                    >
+                      {showAddAddressForm && (() => {
+                        const matchedProv =
+                          VIETNAM_LOCATIONS.find((p) => p.name === addrProvince) ?? null;
+                        const matchedDist =
+                          matchedProv?.districts.find((d) => d.name === addrDistrict) ?? null;
+                        return (
+                          <form
+                            onSubmit={(e) => void handleCreateAddress(e)}
+                            className="mb-5 rounded-2xl border border-[#e6d5c5] bg-[#faf5f0] p-4 sm:p-5 space-y-4"
+                          >
+                            <div className="flex items-center justify-between gap-2 border-b border-[#e6d5c5] pb-2.5">
+                              <h3 className="text-sm font-semibold text-[#3d2e24]">
+                                Thêm địa chỉ giao hàng mới
+                              </h3>
+                              <div className="flex items-center gap-1.5">
+                                {(["Nhà riêng", "Văn phòng", "Khác"] as const).map((preset) => (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => setAddrLabelInput(preset)}
+                                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                      addrLabelInput === preset
+                                        ? "border-[#3d2e24] bg-[#3d2e24] text-[#faf5f0]"
+                                        : "border-[#e6d5c5] bg-white text-[#5c493e] hover:border-[#b86b4b]"
+                                    }`}
+                                  >
+                                    {preset}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                              <div>
+                                <label
+                                  htmlFor="addr-recipient-name"
+                                  className="block text-xs font-semibold text-[#5c493e] mb-1"
+                                >
+                                  Họ tên người nhận *
+                                </label>
+                                <input
+                                  id="addr-recipient-name"
+                                  type="text"
+                                  required
+                                  maxLength={120}
+                                  value={addrRecipientName}
+                                  onChange={(e) => setAddrRecipientName(e.target.value)}
+                                  placeholder="Nguyễn Thị Lan"
+                                  className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c887b] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="addr-recipient-phone"
+                                  className="block text-xs font-semibold text-[#5c493e] mb-1"
+                                >
+                                  Số điện thoại *
+                                </label>
+                                <input
+                                  id="addr-recipient-phone"
+                                  type="tel"
+                                  inputMode="numeric"
+                                  required
+                                  pattern="0[0-9]{9}"
+                                  title="Nhập 10 chữ số bắt đầu bằng 0"
+                                  value={addrRecipientPhone}
+                                  onChange={(e) => setAddrRecipientPhone(e.target.value)}
+                                  placeholder="0901234567"
+                                  className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c887b] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="addr-province"
+                                  className="block text-xs font-semibold text-[#5c493e] mb-1"
+                                >
+                                  Tỉnh / Thành phố *
+                                </label>
+                                <select
+                                  id="addr-province"
+                                  required
+                                  value={addrProvince}
+                                  onChange={(e) => {
+                                    setAddrProvince(e.target.value);
+                                    setAddrDistrict("");
+                                    setAddrWard("");
+                                  }}
+                                  className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20"
+                                >
+                                  <option value="">-- Chọn Tỉnh / Thành phố --</option>
+                                  {VIETNAM_LOCATIONS.map((prov) => (
+                                    <option key={prov.code} value={prov.name}>
+                                      {prov.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="addr-district"
+                                  className="block text-xs font-semibold text-[#5c493e] mb-1"
+                                >
+                                  Quận / Huyện *
+                                </label>
+                                <select
+                                  id="addr-district"
+                                  required
+                                  disabled={!matchedProv}
+                                  value={addrDistrict}
+                                  onChange={(e) => {
+                                    setAddrDistrict(e.target.value);
+                                    setAddrWard("");
+                                  }}
+                                  className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20 disabled:bg-[#f6ece3]/60"
+                                >
+                                  <option value="">
+                                    {matchedProv
+                                      ? "-- Chọn Quận / Huyện --"
+                                      : "Chọn Tỉnh/Thành trước"}
+                                  </option>
+                                  {(matchedProv?.districts ?? []).map((dist) => (
+                                    <option key={dist.name} value={dist.name}>
+                                      {dist.name}
+                                      {dist.isNariNowEligible ? " (NariNow 2H)" : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="addr-ward"
+                                  className="block text-xs font-semibold text-[#5c493e] mb-1"
+                                >
+                                  Phường / Xã
+                                </label>
+                                {matchedDist && matchedDist.wards.length > 0 ? (
+                                  <select
+                                    id="addr-ward"
+                                    value={addrWard}
+                                    onChange={(e) => setAddrWard(e.target.value)}
+                                    className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20"
+                                  >
+                                    <option value="">-- Chọn Phường / Xã --</option>
+                                    {matchedDist.wards.map((w) => (
+                                      <option key={w} value={w}>
+                                        {w}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <input
+                                    id="addr-ward"
+                                    type="text"
+                                    maxLength={120}
+                                    value={addrWard}
+                                    onChange={(e) => setAddrWard(e.target.value)}
+                                    placeholder="Nhập phường / xã"
+                                    className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c887b] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20"
+                                  />
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="addr-street"
+                                  className="block text-xs font-semibold text-[#5c493e] mb-1"
+                                >
+                                  Số nhà, tên đường *
+                                </label>
+                                <input
+                                  id="addr-street"
+                                  type="text"
+                                  required
+                                  maxLength={240}
+                                  value={addrStreet}
+                                  onChange={(e) => setAddrStreet(e.target.value)}
+                                  placeholder="Ví dụ: 71 Hoàng Hoa Thám"
+                                  className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c887b] focus:border-[#b86b4b] focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/20"
+                                />
+                              </div>
+                            </div>
+
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#3d2e24] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={addrIsDefault}
+                                onChange={(e) => setAddrIsDefault(e.target.checked)}
+                                className="h-4 w-4 rounded border-[#d9c5b2] accent-[#3d2e24]"
+                              />
+                              <span>Đặt làm địa chỉ giao hàng mặc định</span>
+                            </label>
+
+                            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                              <button
+                                type="submit"
+                                disabled={addressMutationBusy}
+                                className="rounded-xl bg-[#3d2e24] px-5 py-2 text-xs font-semibold text-[#faf5f0] transition hover:bg-[#1e1b18] disabled:opacity-50"
+                              >
+                                {addressMutationBusy ? "Đang lưu..." : "Lưu địa chỉ"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowAddAddressForm(false)}
+                                className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#f6ece3]"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          </form>
+                        );
+                      })()}
+
+                      {!addressesLoaded ? (
+                        <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#6e5a4f]">
+                          <RefreshCw className="h-4 w-4 animate-spin text-[#b86b4b]" />
+                          <span>Đang tải sổ địa chỉ...</span>
+                        </div>
+                      ) : addresses.length > 0 ? (
+                        <div className="space-y-3">
+                          {addresses.map((addr) => {
+                            const isBusy = addressActionId === addr.id;
+                            const supportsNow2h =
+                              Boolean(addr.province && addr.district) &&
+                              isNariNowDistrict(addr.province, addr.district);
+                            return (
+                              <article
+                                key={addr.id}
+                                className={`rounded-2xl border p-4 transition ${
+                                  addr.isDefault
+                                    ? "border-[#b86b4b]/50 bg-[#faf5f0]"
+                                    : "border-[#e6d5c5] bg-white hover:border-[#d8b89c]"
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-sm font-bold text-[#3d2e24]">
+                                        {addr.recipientName}
+                                      </span>
+                                      <span className="text-xs text-[#6e5a4f]">
+                                        · {addr.recipientPhone}
+                                      </span>
+                                      <StatusBadge tone="neutral">{addr.label}</StatusBadge>
+                                      {addr.isDefault && (
+                                        <StatusBadge tone="accent">
+                                          <Star className="w-3 h-3 fill-[#b86b4b] text-[#b86b4b]" />
+                                          Mặc định
+                                        </StatusBadge>
+                                      )}
+                                      {supportsNow2h && (
+                                        <StatusBadge tone="success">NariNow 2H</StatusBadge>
+                                      )}
+                                    </div>
+                                    <p className="text-xs leading-relaxed text-[#5c493e]">
+                                      {addr.fullAddress || addr.streetAddress}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {!addr.isDefault && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleSetDefaultAddress(addr.id)}
+                                        className="rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:border-[#b86b4b] hover:bg-[#f6ece3] disabled:opacity-50"
+                                      >
+                                        {isBusy ? "Đang cập nhật..." : "Đặt mặc định"}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleDeleteAddress(addr)}
+                                      aria-label={`Xóa địa chỉ ${addr.label}`}
+                                      className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Xóa</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {addressesError && (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                              {addressesError}
+                            </div>
+                          )}
+
+                          {profile.defaultAddress ? (
+                            <div className="rounded-2xl border border-[#e6d5c5] bg-[#faf5f0] p-4 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-[#3d2e24]">
+                                  Địa chỉ mặc định từ hồ sơ
+                                </span>
+                                <StatusBadge tone="accent">Hồ sơ</StatusBadge>
+                              </div>
+                              <p className="text-sm text-[#3d2e24]">{profile.defaultAddress}</p>
+                              <p className="text-[11px] text-[#6e5a4f]">
+                                Bạn có thể thêm địa chỉ 3 cấp mới để hệ thống tự động nhận diện giao
+                                nhanh NariNow 2H khi thanh toán.
+                              </p>
+                            </div>
+                          ) : (
+                            <EmptyStateCard
+                              icon={<MapPin className="w-6 h-6" />}
+                              title="Chưa có địa chỉ nào trong sổ địa chỉ"
+                              description="Lưu địa chỉ giao hàng 3 cấp để đặt đơn nhanh chóng và kiểm tra phạm vi NariNow 2H tự động."
+                              action={
+                                <button
+                                  type="button"
+                                  onClick={openAddAddressForm}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1e1b18]"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Thêm địa chỉ đầu tiên</span>
+                                </button>
+                              }
+                            />
+                          )}
+
+                          <form onSubmit={handleSaveAddress} className="space-y-3 border-t border-[#efe2d4] pt-4 max-w-xl">
+                            <label
+                              htmlFor="portal-default-address"
+                              className="block text-xs font-semibold text-[#5c493e]"
+                            >
+                              Cập nhật nhanh địa chỉ mặc định trên hồ sơ
+                            </label>
+                            <textarea
+                              id="portal-default-address"
+                              rows={2}
+                              maxLength={500}
+                              value={addressInput}
+                              onChange={(e) => setAddressInput(e.target.value)}
+                              placeholder="Ví dụ: 71 Hoàng Hoa Thám, Phường 13, Quận Tân Bình, TP.HCM"
+                              className="w-full rounded-xl border border-[#d9c5b2] bg-white px-3.5 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c887b] transition focus:border-[#9e7656] focus:outline-none focus:ring-2 focus:ring-[#9e7656]/25"
+                            />
+                            <button
+                              type="submit"
+                              disabled={saving}
+                              className="rounded-xl border border-[#3d2e24] bg-white px-4 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3] disabled:opacity-50"
+                            >
+                              {saving ? "Đang lưu..." : "Lưu địa chỉ hồ sơ"}
+                            </button>
+                          </form>
+                        </div>
+                      )}
+
+                      <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-[#efe2d4] pt-4">
                         <button
                           type="button"
                           onClick={() => setShowLocationModal(true)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9c5b2] bg-[#faf5f0] px-4 py-2.5 text-xs font-semibold text-[#3d2e24] transition hover:border-[#9e7656] hover:bg-[#f6ece3]"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9c5b2] bg-[#faf5f0] px-4 py-2 text-xs font-semibold text-[#3d2e24] transition hover:border-[#9e7656] hover:bg-[#f6ece3]"
                         >
                           <MapPin className="w-3.5 h-3.5 text-[#b86b4b]" />
-                          <span>Khu vực: {userLocationShort}</span>
+                          <span>Khu vực đang xem: {userLocationShort}</span>
                         </button>
                         <button
                           type="button"
@@ -1255,12 +2345,68 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                           Xóa khu vực đã lưu
                         </button>
                       </div>
-                    </form>
-                  </SectionCard>
+                    </SectionCard>
+                  </div>
                 )}
 
                 {activeSection === "diem-thuong" && (
                   <div className="space-y-5">
+                    {/* Tier Progress Overview Banner */}
+                    <div className="rounded-2xl border border-[#e6d5c5] bg-gradient-to-br from-[#3d2e24] via-[#2f231b] to-[#1e1b18] p-5 text-[#faf5f0] shadow-[0_8px_24px_rgba(61,46,36,0.14)]">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tracking-wide ${TIER_BADGE_STYLES[loyalty.tier]}`}
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                            <span>Hạng Nari {loyalty.tier}</span>
+                          </span>
+                          <p className="text-xs text-[#e6d5c5]/85">
+                            Quy đổi tích lũy:{" "}
+                            <strong className="text-white">
+                              1 điểm = {money(loyaltyVndPerPoint)}
+                            </strong>{" "}
+                            giá trị đơn hàng hoàn tất.
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-2xl font-bold tracking-tight text-white">
+                            {loyalty.points.toLocaleString("vi-VN")}{" "}
+                            <span className="text-xs font-normal text-[#e6d5c5]">điểm</span>
+                          </div>
+                          <div className="text-[11px] text-[#d9c5b2]">
+                            Tiến độ hạng: {tierProgress.percent}%
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 space-y-1.5">
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#e6d5c5] to-[#b86b4b] transition-all duration-500"
+                            style={{ width: `${tierProgress.percent}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-[#e6d5c5]">
+                          <span>{loyalty.tier}</span>
+                          {loyalty.nextTier ? (
+                            <span>
+                              Cần thêm{" "}
+                              <strong className="text-white">
+                                {loyalty.pointsToNextTier.toLocaleString("vi-VN")} điểm
+                              </strong>{" "}
+                              để thăng hạng <strong className="text-white">{loyalty.nextTier}</strong>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[#faf5f0]">
+                              <Sparkles className="w-3.5 h-3.5 text-[#b86b4b]" />
+                              Đã đạt hạng cao nhất Diamond
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <KpiStatCard
                         label="Điểm hiện có"
@@ -1286,6 +2432,87 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                         icon={<CheckCircle2 className="w-4 h-4" />}
                       />
                     </div>
+
+                    <SectionCard
+                      title="Lịch sử giao dịch điểm thưởng"
+                      description="Sao kê cộng/trừ điểm Nari Rewards được ghi nhận trên sổ cái PostgreSQL."
+                    >
+                      {!loyaltyLedgerLoaded ? (
+                        <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#6e5a4f]">
+                          <RefreshCw className="h-4 w-4 animate-spin text-[#b86b4b]" />
+                          <span>Đang tải lịch sử điểm thưởng...</span>
+                        </div>
+                      ) : loyaltyLedgerError ? (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                          {loyaltyLedgerError}
+                        </div>
+                      ) : loyaltyLedger.length === 0 ? (
+                        <EmptyStateCard
+                          icon={<Award className="w-6 h-6" />}
+                          title="Chưa có giao dịch điểm thưởng nào"
+                          description="Hoàn tất đơn hàng chính hãng tại Nari Home để tích lũy điểm Nari Rewards tự động."
+                          action={
+                            <Link
+                              href="/"
+                              className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1e1b18]"
+                            >
+                              Mua sắm tích điểm
+                            </Link>
+                          }
+                        />
+                      ) : (
+                        <div className="overflow-x-auto rounded-xl border border-[#e6d5c5]">
+                          <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                            <thead className="bg-[#f6ece3] text-[#3d2e24]">
+                              <tr>
+                                <th className="px-3.5 py-2.5 font-semibold">Thời gian</th>
+                                <th className="px-3.5 py-2.5 font-semibold">Nội dung giao dịch</th>
+                                <th className="px-3.5 py-2.5 text-right font-semibold">Biến động</th>
+                                <th className="px-3.5 py-2.5 text-right font-semibold">
+                                  Số dư sau GD
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#efe2d4] bg-white">
+                              {loyaltyLedger.map((entry) => {
+                                const isPositive = entry.deltaPoints >= 0;
+                                return (
+                                  <tr
+                                    key={entry.id}
+                                    className="transition hover:bg-[#faf5f0]/70"
+                                  >
+                                    <td className="whitespace-nowrap px-3.5 py-3 text-[#6e5a4f]">
+                                      {formatDateTime(entry.createdAt)}
+                                    </td>
+                                    <td className="px-3.5 py-3 font-medium text-[#3d2e24]">
+                                      {entry.reason}
+                                    </td>
+                                    <td
+                                      className={`whitespace-nowrap px-3.5 py-3 text-right font-bold ${
+                                        isPositive ? "text-emerald-700" : "text-red-700"
+                                      }`}
+                                    >
+                                      <span className="inline-flex items-center justify-end gap-0.5">
+                                        {isPositive ? (
+                                          <ArrowUpRight className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <ArrowDownRight className="h-3.5 w-3.5" />
+                                        )}
+                                        {isPositive ? "+" : ""}
+                                        {entry.deltaPoints.toLocaleString("vi-VN")} điểm
+                                      </span>
+                                    </td>
+                                    <td className="whitespace-nowrap px-3.5 py-3 text-right font-semibold text-[#3d2e24]">
+                                      {entry.balanceAfter.toLocaleString("vi-VN")} điểm
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </SectionCard>
 
                     <SectionCard
                       title="Bảng mốc hạng thẻ Nari Rewards"
@@ -1327,51 +2554,269 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
 
                 {activeSection === "uu-dai" && (
                   <SectionCard
-                    title="Mã giảm giá & Khuyến mãi"
-                    description="Tổng hợp chương trình ưu đãi chính hãng dành cho thành viên Nari Home."
+                    title="Kho ưu đãi & Mã giảm giá"
+                    description="Danh sách mã ưu đãi đang hoạt động từ hệ thống Nari Home. Sao chép và áp dụng trực tiếp tại bước thanh toán."
+                    actions={
+                      <Link
+                        href="/thanh-toan"
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#b86b4b] transition hover:border-[#b86b4b] hover:bg-[#faf5f0]"
+                      >
+                        <span>Dùng mã khi thanh toán</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Link>
+                    }
                   >
-                    <EmptyStateCard
-                      icon={<Tag className="w-6 h-6" />}
-                      title="Ví mã giảm giá cá nhân hóa đang chờ đồng bộ"
-                      description="Ví mã giảm giá cá nhân hóa đang chờ kích hoạt đồng bộ máy chủ. Bạn có thể xem các chương trình ưu đãi đang mở trên trang Nari Deals."
-                      action={
-                        <Link
-                          href="/deals-dang-dien-ra.html"
-                          className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1e1b18]"
-                        >
-                          Xem Nari Deals đang diễn ra →
-                        </Link>
-                      }
-                    />
+                    {!vouchersLoaded ? (
+                      <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#6e5a4f]">
+                        <RefreshCw className="h-4 w-4 animate-spin text-[#b86b4b]" />
+                        <span>Đang tải kho mã ưu đãi...</span>
+                      </div>
+                    ) : vouchersError ? (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                        {vouchersError}
+                      </div>
+                    ) : vouchers.length === 0 ? (
+                      <EmptyStateCard
+                        icon={<Tag className="w-6 h-6" />}
+                        title="Hiện chưa có mã ưu đãi công khai nào"
+                        description="Các chương trình giảm giá theo mùa và Flash Sale sẽ xuất hiện tại đây ngay khi mở bán."
+                        action={
+                          <Link
+                            href="/deals-dang-dien-ra.html"
+                            className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1e1b18]"
+                          >
+                            Xem Nari Deals đang diễn ra →
+                          </Link>
+                        }
+                      />
+                    ) : (
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        {vouchers.map((voucher) => {
+                          const isCopied = copiedVoucherCode === voucher.code;
+                          const remainingUses =
+                            voucher.usageLimit !== null
+                              ? Math.max(0, voucher.usageLimit - voucher.usedCount)
+                              : null;
+                          return (
+                            <article
+                              key={voucher.id}
+                              className="flex flex-col justify-between rounded-2xl border border-[#e6d5c5] bg-gradient-to-br from-white to-[#faf5f0] p-4 shadow-[0_2px_10px_rgba(61,46,36,0.04)] transition hover:border-[#b86b4b]/60"
+                            >
+                              <div className="space-y-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#3d2e24] px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-[#faf5f0]">
+                                    <Tag className="w-3.5 h-3.5 text-[#e6d5c5]" />
+                                    <span>{voucher.code}</span>
+                                  </div>
+                                  <span className="rounded-full border border-[#b86b4b]/35 bg-[#f6ece3] px-2.5 py-0.5 text-xs font-bold text-[#b86b4b]">
+                                    {voucher.discountType === "percent"
+                                      ? `Giảm ${voucher.discountValue}%`
+                                      : `Giảm ${money(voucher.discountValue)}`}
+                                  </span>
+                                </div>
+
+                                <div>
+                                  <h3 className="text-sm font-bold text-[#3d2e24]">
+                                    {voucher.title}
+                                  </h3>
+                                  {voucher.description && (
+                                    <p className="mt-0.5 text-xs leading-relaxed text-[#6e5a4f]">
+                                      {voucher.description}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5c493e]">
+                                  <span>
+                                    Đơn tối thiểu:{" "}
+                                    <strong className="text-[#3d2e24]">
+                                      {voucher.minOrderAmount > 0
+                                        ? money(voucher.minOrderAmount)
+                                        : "0₫"}
+                                    </strong>
+                                  </span>
+                                  {voucher.discountType === "percent" &&
+                                    voucher.maxDiscountAmount && (
+                                      <span>
+                                        Giảm tối đa:{" "}
+                                        <strong className="text-[#3d2e24]">
+                                          {money(voucher.maxDiscountAmount)}
+                                        </strong>
+                                      </span>
+                                    )}
+                                </div>
+                              </div>
+
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#e6d5c5] pt-3">
+                                <div className="flex items-center gap-1.5 text-[11px] text-[#7c685c]">
+                                  <Clock className="w-3.5 h-3.5 text-[#b86b4b]" />
+                                  <span>HSD: {formatDateShort(voucher.endsAt)}</span>
+                                  {remainingUses !== null && (
+                                    <span className="text-[#5c493e]">
+                                      · Còn {remainingUses} lượt
+                                    </span>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyVoucherCode(voucher.code)}
+                                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                                    isCopied
+                                      ? "bg-emerald-700 text-white"
+                                      : "bg-[#3d2e24] text-[#faf5f0] hover:bg-[#b86b4b]"
+                                  }`}
+                                >
+                                  {isCopied ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>Đã sao chép</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3.5 h-3.5" />
+                                      <span>Sao chép mã</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
                   </SectionCard>
                 )}
 
                 {activeSection === "yeu-thich" && (
                   <SectionCard
                     title="Sản phẩm yêu thích"
-                    description="Lưu giữ các sản phẩm mỹ phẩm bạn quan tâm để mua sắm nhanh hơn."
+                    description={`Danh sách sản phẩm bạn đã lưu được đồng bộ trực tiếp trên tài khoản (${wishlistItems.length} sản phẩm).`}
                   >
-                    <EmptyStateCard
-                      icon={<Heart className="w-6 h-6" />}
-                      title="Danh sách yêu thích đang được hoàn thiện"
-                      description="Danh sách yêu thích lưu trên máy chủ đang được hoàn thiện. Bạn có thể kiểm tra giỏ hàng hoặc tiếp tục xem sản phẩm chính hãng."
-                      action={
-                        <div className="flex flex-wrap items-center justify-center gap-2.5">
-                          <Link
-                            href="/gio-hang"
-                            className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1e1b18]"
-                          >
-                            Xem giỏ hàng ({cartCount})
-                          </Link>
-                          <Link
-                            href="/"
-                            className="inline-flex items-center justify-center rounded-xl border border-[#d9c5b2] bg-white px-5 py-2.5 text-xs font-semibold text-[#3d2e24] transition hover:border-[#9e7656] hover:bg-[#faf5f0]"
-                          >
-                            Khám phá sản phẩm
-                          </Link>
+                    {!wishlistLoaded ? (
+                      <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#6e5a4f]">
+                        <RefreshCw className="h-4 w-4 animate-spin text-[#b86b4b]" />
+                        <span>Đang tải danh sách yêu thích...</span>
+                      </div>
+                    ) : wishlistItems.length === 0 ? (
+                      <div className="space-y-4">
+                        {wishlistError && (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                            {wishlistError}
+                          </div>
+                        )}
+                        <EmptyStateCard
+                          icon={<Heart className="w-6 h-6" />}
+                          title="Chưa có sản phẩm yêu thích nào"
+                          description="Nhấn biểu tượng trái tim trên các sản phẩm mỹ phẩm bạn quan tâm để lưu lại và theo dõi giá ưu đãi."
+                          action={
+                            <div className="flex flex-wrap items-center justify-center gap-2.5">
+                              <Link
+                                href="/gio-hang"
+                                className="inline-flex items-center justify-center rounded-xl bg-[#3d2e24] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#1e1b18]"
+                              >
+                                Xem giỏ hàng ({cartCount})
+                              </Link>
+                              <Link
+                                href="/"
+                                className="inline-flex items-center justify-center rounded-xl border border-[#d9c5b2] bg-white px-5 py-2.5 text-xs font-semibold text-[#3d2e24] transition hover:border-[#9e7656] hover:bg-[#faf5f0]"
+                              >
+                                Khám phá sản phẩm
+                              </Link>
+                            </div>
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {wishlistError && (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                            {wishlistError}
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          {wishlistItems.map((entry) => {
+                            const meta = wishlistMetaMap[entry.productSlug];
+                            const displayName = meta?.name || humanizeSlug(entry.productSlug);
+                            const isRemoving = removingWishlistSlug === entry.productSlug;
+                            return (
+                              <article
+                                key={entry.productSlug}
+                                className="flex gap-3.5 rounded-2xl border border-[#e6d5c5] bg-white p-3.5 transition hover:border-[#b86b4b]/60"
+                              >
+                                <Link
+                                  href={`/san-pham/${entry.productSlug}`}
+                                  className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#f3e8dd] bg-[#faf5f0]"
+                                >
+                                  {meta?.image ? (
+                                    <Image
+                                      src={meta.image}
+                                      alt={displayName}
+                                      width={80}
+                                      height={80}
+                                      unoptimized
+                                      className="h-full w-full object-contain p-1"
+                                    />
+                                  ) : (
+                                    <Heart className="h-6 w-6 text-[#b86b4b]/60" />
+                                  )}
+                                </Link>
+
+                                <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                                  <div className="min-w-0">
+                                    {meta?.brand && (
+                                      <span className="block truncate text-[10px] font-semibold uppercase tracking-wider text-[#9e7656]">
+                                        {meta.brand}
+                                      </span>
+                                    )}
+                                    <Link
+                                      href={`/san-pham/${entry.productSlug}`}
+                                      className="line-clamp-2 text-xs font-semibold leading-snug text-[#3d2e24] hover:text-[#b86b4b]"
+                                    >
+                                      {displayName}
+                                    </Link>
+                                    {meta?.price !== null && meta?.price !== undefined ? (
+                                      <div className="mt-1 text-sm font-bold text-[#b86b4b]">
+                                        {money(meta.price)}
+                                      </div>
+                                    ) : (
+                                      <div className="mt-1 font-mono text-[11px] text-[#7c685c] truncate">
+                                        {entry.productSlug}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        addToCart(entry.productSlug, 1, { name: displayName });
+                                        setSaveSuccessMsg(
+                                          `Đã thêm "${displayName}" vào giỏ hàng.`,
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#3d2e24] px-2.5 py-1.5 text-[11px] font-semibold text-[#faf5f0] transition hover:bg-[#b86b4b]"
+                                    >
+                                      <ShoppingCart className="w-3 h-3" />
+                                      <span>Thêm vào giỏ</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isRemoving}
+                                      onClick={() => void handleRemoveWishlist(entry.productSlug)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>{isRemoving ? "Đang xóa..." : "Bỏ thích"}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
                         </div>
-                      }
-                    />
+                      </div>
+                    )}
                   </SectionCard>
                 )}
 

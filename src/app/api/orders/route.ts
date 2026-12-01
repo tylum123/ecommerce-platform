@@ -49,6 +49,18 @@ function mapOrderErrorMessage(code: string): string {
       return "Chỉ có thể hủy đơn hàng đang ở trạng thái chờ xác nhận.";
     case "ORDER_ACTION_INVALID":
       return "Hành động đơn hàng không hợp lệ.";
+    case "VOUCHER_NOT_FOUND":
+      return "Mã giảm giá không tồn tại.";
+    case "VOUCHER_INACTIVE":
+    case "VOUCHER_EXPIRED":
+    case "VOUCHER_NOT_STARTED":
+      return "Mã giảm giá đã hết hạn hoặc tạm ngừng áp dụng.";
+    case "VOUCHER_MIN_ORDER_NOT_MET":
+      return "Đơn hàng chưa đạt giá trị tối thiểu để sử dụng mã giảm giá này.";
+    case "VOUCHER_EXHAUSTED":
+      return "Mã giảm giá đã hết lượt sử dụng.";
+    case "VOUCHER_PER_USER_LIMIT_REACHED":
+      return "Bạn đã dùng hết số lượt cho phép của mã giảm giá này.";
     default:
       return "Yêu cầu đơn hàng không hợp lệ.";
   }
@@ -231,9 +243,25 @@ export async function POST(request: NextRequest) {
         shippingAddress: typeof body.shippingAddress === "string" ? body.shippingAddress : "",
         deliveryType: typeof body.deliveryType === "string" ? body.deliveryType : undefined,
         paymentMethod: typeof body.paymentMethod === "string" ? body.paymentMethod : "cod",
+        voucherCode: typeof body.voucherCode === "string" ? body.voucherCode : undefined,
         notes: typeof body.notes === "string" ? body.notes : typeof body.note === "string" ? body.note : "",
         items,
       });
+
+      if (!result.replayed && typeof body.recipientEmail === "string" && body.recipientEmail.includes("@")) {
+        import("@/lib/server/notification-service")
+          .then(({ sendOrderLifecycleNotification }) =>
+            sendOrderLifecycleNotification({
+              type: "order_created",
+              recipientEmail: String(body.recipientEmail).trim(),
+              orderCode: result.orderCode,
+              recipientName: result.order.recipientName,
+              totalAmount: result.order.totalAmount,
+              statusLabel: "Chờ xác nhận",
+            }),
+          )
+          .catch(() => {});
+      }
 
       const vietQr = result.order.paymentMethod.toLowerCase().includes("vietqr")
         ? buildVietQrPaymentDetails({

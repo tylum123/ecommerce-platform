@@ -23,6 +23,19 @@ export async function GET(request: Request) {
     const allDeals = getDealsSnapshot(liveCatalog);
     const categories = getDealCategories(liveCatalog);
 
+    let flashSales: unknown[] = [];
+    if (liveCatalog.source === "postgres") {
+      try {
+        const [{ getPostgresDatabase }, { listActiveFlashSales }] = await Promise.all([
+          import("@/lib/server/postgres-database"),
+          import("@/lib/server/postgres-promotion-service"),
+        ]);
+        flashSales = await listActiveFlashSales(getPostgresDatabase());
+      } catch {
+        flashSales = [];
+      }
+    }
+
     let filtered: DealProduct[] = allDeals;
 
     // Filter by category
@@ -49,8 +62,14 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      source: liveCatalog.source === "postgres" ? "postgres-campaigns-not-migrated" : "snapshot-2026-11-13-with-catalog-overrides",
+      source:
+        liveCatalog.source === "postgres"
+          ? flashSales.length > 0
+            ? "postgres-flash-sales"
+            : "postgres-live-catalog"
+          : "snapshot-2026-11-13-with-catalog-overrides",
       categories,
+      flashSales,
       data: {
         items,
         total,

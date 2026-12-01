@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { calculateShippingFee, type DeliveryType } from "@/lib/shipping-policy";
 import type { CatalogSqlConnection, CatalogSqlDatabase } from "@/lib/server/postgres-catalog-repository";
+import {
+  PromotionError,
+  redeemVoucherInOrderTx,
+  releaseVoucherRedemptionInOrderTx,
+} from "@/lib/server/postgres-promotion-service";
+import {
+  awardOrderDeliveredLoyaltyPoints,
+  revokeOrderReturnedLoyaltyPoints,
+} from "@/lib/server/postgres-loyalty-service";
 
 export type OrderErrorStatus = 400 | 404 | 409;
 
@@ -43,6 +52,7 @@ export interface CreatePostgresOrderInput {
   shippingAddress: string;
   deliveryType?: string;
   paymentMethod?: string;
+  voucherCode?: string | null;
   notes?: string;
   items: CreateOrderItemInput[];
 }
@@ -241,6 +251,7 @@ interface NormalizedCreateInput {
   shippingAddress: string;
   deliveryType: DeliveryType;
   paymentMethod: string;
+  voucherCode: string | null;
   notes: string;
   items: NormalizedLookupItem[];
 }
@@ -304,6 +315,11 @@ function normalizeCreateOrderInput(input: CreatePostgresOrderInput): NormalizedC
     userId = candidate;
   }
 
+  const voucherCode =
+    typeof input.voucherCode === "string" && input.voucherCode.trim()
+      ? input.voucherCode.trim().toUpperCase().slice(0, 32)
+      : null;
+
   const notes = typeof input.notes === "string" ? input.notes.trim().slice(0, 1000) : "";
 
   if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 50) {
@@ -347,6 +363,7 @@ function normalizeCreateOrderInput(input: CreatePostgresOrderInput): NormalizedC
     shippingAddress,
     deliveryType,
     paymentMethod,
+    voucherCode,
     notes,
     items: [...coalesced.values()],
   };
@@ -639,7 +656,44 @@ export async function createPostgresOrder(
         normalized.notes,
       ],
     );
-    const order = mapOrderRow(orderRes.rows[0]);
+    let order = mapOrderRow(orderRes.rows[0]);
+
+    if (normalized.voucherCode) {
+      let redeemed;
+      try {
+        redeemed = await redeemVoucherInOrderTx(conn, {
+          code: normalized.voucherCode,
+          subtotal,
+          orderId: order.id,
+          userId: normalized.userId,
+          phone: normalized.recipientPhone,
+        });
+      } catch (err) {
+        if (err instanceof PromotionError) {
+          const mappedStatus: OrderErrorStatus =
+            err.status === 404 || err.status === 409 ? err.status : 400;
+          throw new OrderInputError(err.code, mappedStatus, err.message);
+        }
+        throw err;
+      }
+
+      const discountedTotal = Math.max(0, subtotal - redeemed.discountAmount) + shippingFee;
+      const patchedOrderRes = await conn.query(
+        `UPDATE nari_orders.orders
+         SET discount_amount = $2,
+             total_amount = $3,
+             updated_at = clock_timestamp()
+         WHERE id = $1
+         RETURNING id, order_code, user_id, branch_id, recipient_name, recipient_phone,
+                   shipping_address, delivery_type, payment_method, payment_status,
+                   status, subtotal, shipping_fee, discount_amount, total_amount,
+                   notes, version, created_at, updated_at`,
+        [order.id, redeemed.discountAmount, discountedTotal],
+      );
+      if (patchedOrderRes.rows.length === 1) {
+        order = mapOrderRow(patchedOrderRes.rows[0]);
+      }
+    }
 
     const items: PostgresOrderItemRecord[] = [];
     for (const line of resolvedLines) {
@@ -1089,6 +1143,24 @@ export async function transitionPostgresOrderStatus(
       }
     }
 
+    if (input.toStatus === "cancelled") {
+      await releaseVoucherRedemptionInOrderTx(conn, { orderId: updatedOrder.id });
+    } else if (input.toStatus === "delivered" && updatedOrder.userId) {
+      await awardOrderDeliveredLoyaltyPoints(conn, {
+        userId: updatedOrder.userId,
+        orderId: updatedOrder.id,
+        orderCode: updatedOrder.orderCode,
+        totalAmount: updatedOrder.totalAmount,
+      });
+    } else if (input.toStatus === "returned" && current.status === "delivered" && updatedOrder.userId) {
+      await revokeOrderReturnedLoyaltyPoints(conn, {
+        userId: updatedOrder.userId,
+        orderId: updatedOrder.id,
+        orderCode: updatedOrder.orderCode,
+        totalAmount: updatedOrder.totalAmount,
+      });
+    }
+
     await conn.query(
       `INSERT INTO nari_orders.order_events (
          id, order_id, from_status, to_status, actor_id, note
@@ -1199,6 +1271,7 @@ export async function cancelPostgresOrder(
         actorId,
       });
     }
+    await releaseVoucherRedemptionInOrderTx(conn, { orderId: updatedOrder.id });
 
     await conn.query(
       `INSERT INTO nari_orders.order_events (

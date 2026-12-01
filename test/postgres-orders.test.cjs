@@ -17,8 +17,14 @@ function loadTs(relativePath, stubs = {}) {
   });
   const mod = { exports: {} };
   const requireModule = (specifier) => {
+    if (specifier === "server-only") {
+      return {};
+    }
     if (Object.hasOwn(stubs, specifier)) {
       return stubs[specifier];
+    }
+    if (specifier.startsWith("@/")) {
+      return loadTs(`src/${specifier.slice(2)}.ts`, stubs);
     }
     if (specifier.startsWith("node:")) {
       return require(specifier);

@@ -188,12 +188,14 @@ export async function PATCH(request: NextRequest) {
     { getPostgresDatabase },
     { sessionResponse },
     { ErpServiceError, updatePostgresAdminUser },
+    { setPostgresAdminCustomerLock },
   ] = await Promise.all([
     import("@/lib/server/business-access"),
     import("@/lib/server/bounded-request-body"),
     import("@/lib/server/postgres-database"),
     import("@/lib/server/supabase-session"),
     import("@/lib/server/postgres-erp-service"),
+    import("@/lib/server/postgres-backoffice-service"),
   ]);
 
   const access = await authorizeBusinessRequest(request, {
@@ -223,6 +225,34 @@ export async function PATCH(request: NextRequest) {
       body.patch && typeof body.patch === "object" && !Array.isArray(body.patch)
         ? (body.patch as Record<string, unknown>)
         : body;
+
+    if (patchSource.status === "locked" || patchSource.status === "active") {
+      const locked = patchSource.status === "locked";
+      const updated = await setPostgresAdminCustomerLock(getPostgresDatabase(), {
+        userId: id,
+        locked,
+        reason: typeof patchSource.reason === "string" ? patchSource.reason : undefined,
+      });
+
+      const supabaseUrl = process.env.SUPABASE_URL?.trim() || "";
+      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+      if (supabaseUrl && serviceRoleKey) {
+        const { createClient } = await import("@supabase/supabase-js");
+        const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        });
+        await adminClient.auth.admin
+          .updateUserById(id, { ban_duration: locked ? "876000h" : "none" })
+          .catch(() => {});
+      }
+
+      return sessionResponse(access.template, {
+        ok: true,
+        success: true,
+        message: locked ? "Đã khóa tài khoản khách hàng." : "Đã mở khóa tài khoản khách hàng.",
+        user: updated,
+      });
+    }
 
     const updated = await updatePostgresAdminUser(getPostgresDatabase(), id, {
       fullName: typeof patchSource.fullName === "string" ? patchSource.fullName : undefined,

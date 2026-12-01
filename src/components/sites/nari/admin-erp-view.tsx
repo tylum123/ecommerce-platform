@@ -22,17 +22,25 @@ import {
   History,
   X,
   Lock,
+  Unlock,
   Phone,
   Mail,
   LogOut,
   ShoppingBag,
   Warehouse,
+  Pencil,
+  Printer,
+  ArrowLeftRight,
+  CreditCard,
+  SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import {
   ORDER_STATUS_LABELS,
   type UserRecord,
   type UserTier,
   type StaffRecord,
+  type StaffRole,
   type InventoryRecord,
   type InventoryAuditLog,
   type ErpBranchSummary,
@@ -55,9 +63,20 @@ import {
   StatusBadge,
   type StatusTone,
 } from "@/components/sites/nari/portal/portal-ui";
+import { printPackingSlip } from "@/components/sites/nari/staff-workspace-console";
+import { AdminVouchersPanel } from "@/components/sites/nari/admin-vouchers-panel";
+import { AdminAnalyticsRmaPanel } from "@/components/sites/nari/admin-analytics-rma-panel";
 import { cn } from "@/lib/utils";
 
-type ErpTab = "dashboard" | "users" | "staff" | "orders" | "inventory" | "mcp_seo";
+type ErpTab =
+  | "dashboard"
+  | "users"
+  | "staff"
+  | "orders"
+  | "inventory"
+  | "vouchers"
+  | "analytics_rma"
+  | "mcp_seo";
 
 function parseInitialTab(): ErpTab {
   if (typeof window === "undefined") return "dashboard";
@@ -71,6 +90,13 @@ function parseInitialTab(): ErpTab {
       return "users";
     case "staff":
       return "staff";
+    case "vouchers":
+    case "promotions":
+      return "vouchers";
+    case "analytics":
+    case "rma":
+    case "analytics_rma":
+      return "analytics_rma";
     case "mcp":
     case "mcp_seo":
       return "mcp_seo";
@@ -215,11 +241,19 @@ export function AdminErpView({
   const canReadUsers = hasPerm("users:read");
   const canManageUsers = hasPerm("users:manage");
   const canReadStaff = hasPerm("staff:read");
+  const canManageStaff = hasPerm("staff:manage");
+  const canReadBranches = hasPerm("branches:read");
+  const canManageBranches = hasPerm("branches:manage");
   const canReadOrders = hasPerm("orders:read");
   const canWriteOrders = hasPerm("orders:write");
   const canPackOrders = hasPerm("orders:pack");
+  const canConfirmPayment = hasPerm("orders:payment") || canWriteOrders;
+  const canNoteOrders = hasPerm("orders:support") || canWriteOrders || canPackOrders;
   const canReadInventory = hasPerm("inventory:read");
   const canWriteInventory = hasPerm("inventory:write");
+  const canReadAnalytics = hasPerm("reports:branch");
+  const canManageWarranty = hasPerm("warranty:manage");
+  const canManagePromotions = hasPerm("promotions:manage");
 
   const isTabAllowed = useCallback(
     (tab: ErpTab) => {
@@ -234,13 +268,26 @@ export function AdminErpView({
           return canReadUsers;
         case "staff":
           return canReadStaff;
+        case "vouchers":
+          return canReadOrders || canManagePromotions;
+        case "analytics_rma":
+          return canReadAnalytics || canManageWarranty;
         case "mcp_seo":
           return isAdmin;
         default:
           return false;
       }
     },
-    [canReadInventory, canReadOrders, canReadStaff, canReadUsers, isAdmin],
+    [
+      canManagePromotions,
+      canManageWarranty,
+      canReadAnalytics,
+      canReadInventory,
+      canReadOrders,
+      canReadStaff,
+      canReadUsers,
+      isAdmin,
+    ],
   );
 
   const effectiveTab: ErpTab = isTabAllowed(activeTab) ? activeTab : "dashboard";
@@ -266,13 +313,63 @@ export function AdminErpView({
   const [inventoryStatusFilter, setInventoryStatusFilter] = useState<string>("all");
   const [inventoryBranchFilter, setInventoryBranchFilter] = useState<string>("all");
 
-  // Modals
+  // Modals: Users / Inventory Adjust / Order Detail
   const [isNewUserModalOpen, setIsNewUserModalOpen] = useState(false);
   const [selectedInventoryItem, setSelectedInventoryItem] = useState<InventoryRecord | null>(null);
   const [stockAdjustDelta, setStockAdjustDelta] = useState<number>(10);
   const [stockAdjustReason, setStockAdjustReason] = useState<string>("");
   const [stockAdjustBranch, setStockAdjustBranch] = useState<string>("");
   const [selectedOrder, setSelectedOrder] = useState<ErpOrderRecord | null>(null);
+
+  // Modals & drafts: Wave P1.5 Back-Office
+  const [isNewStaffModalOpen, setIsNewStaffModalOpen] = useState(false);
+  const [newStaffRole, setNewStaffRole] = useState<StaffRole>("store_manager");
+  const [editingStaff, setEditingStaff] = useState<StaffRecord | null>(null);
+  const [editStaffFullName, setEditStaffFullName] = useState("");
+  const [editStaffPhone, setEditStaffPhone] = useState("");
+  const [editStaffRole, setEditStaffRole] = useState<StaffRole>("store_manager");
+  const [editStaffBranchId, setEditStaffBranchId] = useState("");
+  const [editStaffNote, setEditStaffNote] = useState("");
+  const [isSubmittingStaff, setIsSubmittingStaff] = useState(false);
+
+  const [isNewBranchModalOpen, setIsNewBranchModalOpen] = useState(false);
+  const [isSubmittingBranch, setIsSubmittingBranch] = useState(false);
+
+  const [isPosOrderModalOpen, setIsPosOrderModalOpen] = useState(false);
+  const [posBranchId, setPosBranchId] = useState("");
+  const [posRecipientName, setPosRecipientName] = useState("");
+  const [posRecipientPhone, setPosRecipientPhone] = useState("");
+  const [posShippingAddress, setPosShippingAddress] = useState("");
+  const [posDeliveryType, setPosDeliveryType] = useState("NariNow 2H");
+  const [posPaymentMethod, setPosPaymentMethod] = useState("cod");
+  const [posNotes, setPosNotes] = useState("");
+  const [posItems, setPosItems] = useState<Array<{ sku: string; quantity: number }>>([]);
+  const [isSubmittingPos, setIsSubmittingPos] = useState(false);
+
+  const [orderPaymentRef, setOrderPaymentRef] = useState("");
+  const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
+  const [orderNoteDraft, setOrderNoteDraft] = useState("");
+  const [orderCarrierDraft, setOrderCarrierDraft] = useState("");
+  const [orderTrackingDraft, setOrderTrackingDraft] = useState("");
+  const [isSubmittingOrderNote, setIsSubmittingOrderNote] = useState(false);
+
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [transferSku, setTransferSku] = useState("");
+  const [transferFromBranchId, setTransferFromBranchId] = useState("");
+  const [transferToBranchId, setTransferToBranchId] = useState("");
+  const [transferQuantity, setTransferQuantity] = useState<number>(5);
+  const [transferReason, setTransferReason] = useState("Điều chuyển cân đối tồn kho liên chi nhánh");
+  const [isSubmittingTransfer, setIsSubmittingTransfer] = useState(false);
+
+  const [reorderModalItem, setReorderModalItem] = useState<InventoryRecord | null>(null);
+  const [reorderBranchId, setReorderBranchId] = useState("");
+  const [reorderPointValue, setReorderPointValue] = useState<number>(10);
+  const [isSubmittingReorder, setIsSubmittingReorder] = useState(false);
+
+  const activeBranches = useMemo(
+    () => branches.filter((b) => b.isActive !== false),
+    [branches],
+  );
 
   const selectTab = useCallback(
     (nextTab: ErpTab) => {
@@ -315,11 +412,12 @@ export function AdminErpView({
     }
     setIsLoading(true);
     try {
-      const [usersRes, staffRes, ordersRes, invRes] = await Promise.all([
+      const [usersRes, staffRes, ordersRes, invRes, branchesRes] = await Promise.all([
         canReadUsers ? fetch("/api/admin/users").then((r) => r.json()) : Promise.resolve(null),
         canReadStaff ? fetch("/api/admin/staff").then((r) => r.json()) : Promise.resolve(null),
         canReadOrders ? fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()) : Promise.resolve(null),
         canReadInventory ? fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()) : Promise.resolve(null),
+        canReadBranches ? fetch("/api/admin/branches").then((r) => r.json()) : Promise.resolve(null),
       ]);
 
       if (usersRes?.success) setUsers(usersRes.users);
@@ -330,20 +428,27 @@ export function AdminErpView({
       }
       if (invRes?.success) {
         setInventory(invRes.inventory);
-        if (Array.isArray(invRes.branches)) {
-          setBranches(invRes.branches);
-          if (invRes.branches.length > 0) {
-            setStockAdjustBranch((prev) => prev || invRes.branches[0].id);
-          }
-        }
         if (invRes.auditLogs) setAuditLogs(invRes.auditLogs);
+      }
+      const resolvedBranches: ErpBranchSummary[] | null =
+        branchesRes?.success && Array.isArray(branchesRes.branches)
+          ? branchesRes.branches
+          : invRes?.success && Array.isArray(invRes.branches)
+            ? invRes.branches
+            : null;
+      if (resolvedBranches) {
+        setBranches(resolvedBranches);
+        const firstActive = resolvedBranches.find((b) => b.isActive !== false) ?? resolvedBranches[0];
+        if (firstActive) {
+          setStockAdjustBranch((prev) => prev || firstActive.id);
+        }
       }
     } catch {
       // Graceful handling on network error
     } finally {
       setIsLoading(false);
     }
-  }, [authSession, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
+  }, [authSession, canReadBranches, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -355,11 +460,12 @@ export function AdminErpView({
         return;
       }
       try {
-        const [usersRes, staffRes, ordersRes, invRes] = await Promise.all([
+        const [usersRes, staffRes, ordersRes, invRes, branchesRes] = await Promise.all([
           canReadUsers ? fetch("/api/admin/users").then((r) => r.json()) : Promise.resolve(null),
           canReadStaff ? fetch("/api/admin/staff").then((r) => r.json()) : Promise.resolve(null),
           canReadOrders ? fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()) : Promise.resolve(null),
           canReadInventory ? fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()) : Promise.resolve(null),
+          canReadBranches ? fetch("/api/admin/branches").then((r) => r.json()) : Promise.resolve(null),
         ]);
         if (cancelled) return;
         if (usersRes?.success) setUsers(usersRes.users);
@@ -370,13 +476,20 @@ export function AdminErpView({
         }
         if (invRes?.success) {
           setInventory(invRes.inventory);
-          if (Array.isArray(invRes.branches)) {
-            setBranches(invRes.branches);
-            if (invRes.branches.length > 0) {
-              setStockAdjustBranch((prev) => prev || invRes.branches[0].id);
-            }
-          }
           if (invRes.auditLogs) setAuditLogs(invRes.auditLogs);
+        }
+        const resolvedBranches: ErpBranchSummary[] | null =
+          branchesRes?.success && Array.isArray(branchesRes.branches)
+            ? branchesRes.branches
+            : invRes?.success && Array.isArray(invRes.branches)
+              ? invRes.branches
+              : null;
+        if (resolvedBranches) {
+          setBranches(resolvedBranches);
+          const firstActive = resolvedBranches.find((b) => b.isActive !== false) ?? resolvedBranches[0];
+          if (firstActive) {
+            setStockAdjustBranch((prev) => prev || firstActive.id);
+          }
         }
       } catch {
         // Graceful handling on network error
@@ -387,7 +500,7 @@ export function AdminErpView({
     return () => {
       cancelled = true;
     };
-  }, [authSession, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
+  }, [authSession, canReadBranches, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
 
   // User Actions
   const handleUpdateUserPoints = async (userId: string, delta: number) => {
@@ -428,7 +541,276 @@ export function AdminErpView({
     }
   };
 
+  const handleToggleUserLock = async (user: UserRecord) => {
+    const nextStatus = user.status === "locked" ? "active" : "locked";
+    const confirmText =
+      nextStatus === "locked"
+        ? `Xác nhận khóa tài khoản khách hàng "${user.fullName}"?`
+        : `Xác nhận mở khóa tài khoản khách hàng "${user.fullName}"?`;
+    if (!window.confirm(confirmText)) return;
+
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: user.id, patch: { status: nextStatus } }),
+      });
+      const data = await res.json();
+      if (data.success && data.user) {
+        setUsers((prev) => prev.map((u) => (u.id === user.id ? data.user : u)));
+        showToast(
+          data.message ||
+            (nextStatus === "locked"
+              ? `Đã khóa tài khoản ${user.fullName}`
+              : `Đã mở khóa tài khoản ${user.fullName}`),
+        );
+      } else {
+        showToast(data.error || "Không thể cập nhật trạng thái tài khoản khách hàng");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi khóa/mở khóa khách hàng");
+    }
+  };
+
+  // Staff & Branch Actions
+  const openEditStaffModal = (staff: StaffRecord) => {
+    setEditingStaff(staff);
+    setEditStaffFullName(staff.fullName);
+    setEditStaffPhone(staff.phone);
+    setEditStaffRole(staff.role);
+    setEditStaffBranchId(staff.branchId === "HQ" ? activeBranches[0]?.id || "" : staff.branchId);
+    setEditStaffNote("");
+  };
+
+  const handleToggleStaffStatus = async (staff: StaffRecord) => {
+    if (staff.id === authSession?.id) {
+      showToast("Không thể tự khóa tài khoản Quản trị viên của chính mình.");
+      return;
+    }
+    const nextStatus = staff.status === "active" ? "inactive" : "active";
+    const confirmText =
+      nextStatus === "inactive"
+        ? `Xác nhận khóa và thu hồi quyền truy cập của nhân sự "${staff.fullName}"?`
+        : `Xác nhận kích hoạt lại tài khoản nhân sự "${staff.fullName}"?`;
+    if (!window.confirm(confirmText)) return;
+
+    try {
+      const res = await fetch("/api/admin/staff", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: staff.id, status: nextStatus }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.staff) {
+          setStaffList((prev) => prev.map((s) => (s.id === staff.id ? data.staff : s)));
+        } else {
+          await refreshAllData();
+        }
+        showToast(
+          data.message ||
+            (nextStatus === "inactive"
+              ? `Đã khóa nhân sự ${staff.fullName}`
+              : `Đã kích hoạt lại nhân sự ${staff.fullName}`),
+        );
+      } else {
+        showToast(data.error || "Không thể cập nhật trạng thái nhân sự");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi cập nhật trạng thái nhân sự");
+    }
+  };
+
+  const handleUpdateStaffSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaff) return;
+    setIsSubmittingStaff(true);
+    try {
+      const res = await fetch("/api/admin/staff", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingStaff.id,
+          fullName: editStaffFullName.trim(),
+          phone: editStaffPhone.trim(),
+          role: editStaffRole,
+          branchId: editStaffRole === "admin" ? "" : editStaffBranchId,
+          note: editStaffNote.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.staff) {
+          setStaffList((prev) => prev.map((s) => (s.id === editingStaff.id ? data.staff : s)));
+        } else {
+          await refreshAllData();
+        }
+        showToast(data.message || `Đã cập nhật nhân sự ${editStaffFullName}`);
+        setEditingStaff(null);
+      } else {
+        showToast(data.error || "Không thể cập nhật hồ sơ nhân sự");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi cập nhật nhân sự");
+    } finally {
+      setIsSubmittingStaff(false);
+    }
+  };
+
+  const handleToggleBranchFlag = async (
+    branch: ErpBranchSummary,
+    patch: { supportsNowfree2h?: boolean; isActive?: boolean },
+  ) => {
+    try {
+      const res = await fetch("/api/admin/branches", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: branch.id, ...patch }),
+      });
+      const data = await res.json();
+      if (data.success && data.branch) {
+        setBranches((prev) => prev.map((b) => (b.id === branch.id ? data.branch : b)));
+        showToast(data.message || `Đã cập nhật chi nhánh ${branch.name}`);
+      } else {
+        showToast(data.error || "Không thể cập nhật chi nhánh");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi cập nhật chi nhánh");
+    }
+  };
+
   // Order Actions
+  const openOrderDetailModal = (order: ErpOrderRecord) => {
+    setSelectedOrder(order);
+    setOrderPaymentRef(order.paymentReference || "");
+    setOrderCarrierDraft(order.shippingCarrier || "");
+    setOrderTrackingDraft(order.trackingCode || "");
+    setOrderNoteDraft("");
+  };
+
+  const openPosOrderModal = () => {
+    setPosBranchId(authSession?.branchId || activeBranches[0]?.id || branches[0]?.id || "");
+    setPosRecipientName("");
+    setPosRecipientPhone("");
+    setPosShippingAddress("");
+    setPosDeliveryType("NariNow 2H");
+    setPosPaymentMethod("cod");
+    setPosNotes("");
+    const firstSku = inventory.find((item) => item.availableStock > 0)?.sku || inventory[0]?.sku || "";
+    setPosItems(firstSku ? [{ sku: firstSku, quantity: 1 }] : []);
+    setIsPosOrderModalOpen(true);
+  };
+
+  const handleCreatePosOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validItems = posItems.filter((item) => item.sku && item.quantity > 0);
+    if (validItems.length === 0) {
+      showToast("Vui lòng chọn ít nhất 1 sản phẩm hợp lệ cho đơn POS.");
+      return;
+    }
+    setIsSubmittingPos(true);
+    try {
+      const res = await fetch("/api/admin/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          branchId: posBranchId || undefined,
+          recipientName: posRecipientName.trim(),
+          recipientPhone: posRecipientPhone.trim(),
+          shippingAddress: posShippingAddress.trim(),
+          deliveryType: posDeliveryType,
+          paymentMethod: posPaymentMethod,
+          notes: posNotes.trim(),
+          items: validItems,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.order) {
+          setOrders((prev) => [data.order, ...prev.filter((o) => o.id !== data.order.id)]);
+        }
+        showToast(data.message || `Tạo đơn hàng ${data.orderCode || ""} thành công`);
+        setIsPosOrderModalOpen(false);
+        void refreshAllData();
+      } else {
+        showToast(data.error || "Không thể tạo đơn hàng POS");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi tạo đơn hàng POS");
+    } finally {
+      setIsSubmittingPos(false);
+    }
+  };
+
+  const handleConfirmOrderPayment = async (order: ErpOrderRecord) => {
+    setIsConfirmingPayment(true);
+    try {
+      const res = await fetch("/api/admin/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "confirm_payment",
+          orderId: order.id,
+          expectedVersion: order.version,
+          paymentReference: orderPaymentRef.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.order) {
+        setOrders((prev) => prev.map((o) => (o.id === order.id ? data.order : o)));
+        if (selectedOrder?.id === order.id) {
+          setSelectedOrder(data.order);
+        }
+        setOrderPaymentRef(data.order.paymentReference || "");
+        showToast(data.message || `Đã xác nhận thu tiền đơn ${data.order.orderCode}`);
+      } else {
+        showToast(data.error || "Không thể xác nhận thanh toán đơn hàng");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi xác nhận thanh toán");
+    } finally {
+      setIsConfirmingPayment(false);
+    }
+  };
+
+  const handleAddOrderNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    if (!orderNoteDraft.trim() && !orderTrackingDraft.trim()) {
+      showToast("Vui lòng nhập ghi chú hoặc mã vận đơn.");
+      return;
+    }
+    setIsSubmittingOrderNote(true);
+    try {
+      const res = await fetch("/api/admin/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "add_note",
+          orderId: selectedOrder.id,
+          note: orderNoteDraft.trim(),
+          shippingCarrier: orderCarrierDraft.trim(),
+          trackingCode: orderTrackingDraft.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.order) {
+        setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? data.order : o)));
+        setSelectedOrder(data.order);
+        setOrderNoteDraft("");
+        setOrderCarrierDraft(data.order.shippingCarrier || "");
+        setOrderTrackingDraft(data.order.trackingCode || "");
+        showToast(data.message || `Đã lưu ghi chú/vận đơn cho ${data.order.orderCode}`);
+      } else {
+        showToast(data.error || "Không thể lưu ghi chú đơn hàng");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi lưu ghi chú đơn hàng");
+    } finally {
+      setIsSubmittingOrderNote(false);
+    }
+  };
+
   const handleAdvanceOrderStatus = async (orderId: string, nextStatus: ErpOrderStatus) => {
     const currentOrder = orders.find((o) => o.id === orderId) || selectedOrder;
     if (nextStatus === "cancelled") {
@@ -479,12 +861,121 @@ export function AdminErpView({
     }
   };
 
-  // Inventory Adjustment
+  // Inventory Adjustment, Transfer & Reorder Point
+  const openTransferModal = (sku?: string) => {
+    const defaultSku = sku || inventory[0]?.sku || "";
+    const branchList = activeBranches.length > 0 ? activeBranches : branches;
+    setTransferSku(defaultSku);
+    setTransferFromBranchId(branchList[0]?.id || "");
+    setTransferToBranchId(branchList[1]?.id || branchList[0]?.id || "");
+    setTransferQuantity(5);
+    setTransferReason("Điều chuyển cân đối tồn kho liên chi nhánh");
+    setIsTransferModalOpen(true);
+  };
+
+  const handleExecuteStockTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferSku || !transferFromBranchId || !transferToBranchId) {
+      showToast("Vui lòng chọn đầy đủ SKU, kho xuất và kho nhận.");
+      return;
+    }
+    if (transferFromBranchId === transferToBranchId) {
+      showToast("Kho xuất và kho nhận phải khác nhau.");
+      return;
+    }
+    setIsSubmittingTransfer(true);
+    try {
+      const res = await fetch("/api/admin/inventory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "transfer",
+          sku: transferSku,
+          fromBranchId: transferFromBranchId,
+          toBranchId: transferToBranchId,
+          quantity: transferQuantity,
+          reason: transferReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.updatedItem) {
+          setInventory((prev) =>
+            prev.map((item) => (item.sku === transferSku ? data.updatedItem : item)),
+          );
+        }
+        const nextLogs: InventoryAuditLog[] = [];
+        if (data.inLog) nextLogs.push(data.inLog);
+        if (data.outLog) nextLogs.push(data.outLog);
+        if (nextLogs.length > 0) {
+          setAuditLogs((prev) => [...nextLogs, ...prev]);
+        }
+        showToast(data.message || `Điều chuyển thành công ${transferQuantity} sản phẩm SKU ${transferSku}`);
+        setIsTransferModalOpen(false);
+      } else {
+        showToast(data.error || "Không thể điều chuyển tồn kho");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi điều chuyển tồn kho");
+    } finally {
+      setIsSubmittingTransfer(false);
+    }
+  };
+
+  const openReorderPointModal = (item: InventoryRecord) => {
+    const defaultBranch =
+      (inventoryBranchFilter !== "all" ? inventoryBranchFilter : "") ||
+      authSession?.branchId ||
+      activeBranches[0]?.id ||
+      item.branchStock[0]?.branchId ||
+      "";
+    setReorderModalItem(item);
+    setReorderBranchId(defaultBranch);
+    setReorderPointValue(item.reorderPoint);
+  };
+
+  const handleUpdateReorderPoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reorderModalItem) return;
+    if (!reorderBranchId) {
+      showToast("Vui lòng chọn chi nhánh áp dụng ngưỡng cảnh báo.");
+      return;
+    }
+    setIsSubmittingReorder(true);
+    try {
+      const res = await fetch("/api/admin/inventory", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sku: reorderModalItem.sku,
+          branchId: reorderBranchId,
+          reorderPoint: reorderPointValue,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.updatedItem) {
+        setInventory((prev) =>
+          prev.map((item) => (item.sku === reorderModalItem.sku ? data.updatedItem : item)),
+        );
+        showToast(
+          data.message || `Đã cập nhật ngưỡng cảnh báo ${reorderPointValue} sp cho ${reorderModalItem.sku}`,
+        );
+        setReorderModalItem(null);
+      } else {
+        showToast(data.error || "Không thể cập nhật ngưỡng cảnh báo tồn kho");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi cập nhật ngưỡng tồn kho");
+    } finally {
+      setIsSubmittingReorder(false);
+    }
+  };
+
   const handleExecuteStockAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInventoryItem) return;
     const targetBranch =
-      stockAdjustBranch || branches[0]?.id || selectedInventoryItem.branchStock[0]?.branchId || "";
+      stockAdjustBranch || activeBranches[0]?.id || selectedInventoryItem.branchStock[0]?.branchId || "";
     if (!targetBranch) {
       showToast("Chưa có chi nhánh hoạt động để điều chỉnh tồn kho.");
       return;
@@ -667,6 +1158,24 @@ export function AdminErpView({
         href: "/quan-tri/san-pham",
       });
     }
+    if (canReadOrders || canManagePromotions) {
+      opsItems.push({
+        id: "vouchers",
+        label: "Khuyến mãi & Voucher",
+        icon: "mcp",
+        active: effectiveTab === "vouchers",
+        onSelect: () => selectTab("vouchers"),
+      });
+    }
+    if (canReadAnalytics || canManageWarranty) {
+      opsItems.push({
+        id: "analytics_rma",
+        label: "Báo cáo & Bảo hành RMA",
+        icon: "support",
+        active: effectiveTab === "analytics_rma",
+        onSelect: () => selectTab("analytics_rma"),
+      });
+    }
 
     const orgItems: BackofficeNavGroup["items"] = [];
     if (canReadUsers) {
@@ -714,6 +1223,9 @@ export function AdminErpView({
     groups.push({ title: "Hệ thống", items: sysItems });
     return groups;
   }, [
+    canManagePromotions,
+    canManageWarranty,
+    canReadAnalytics,
     canReadInventory,
     canReadOrders,
     canReadStaff,
@@ -1192,6 +1704,35 @@ export function AdminErpView({
                                 <option value="Gold">Gold</option>
                                 <option value="Diamond">Diamond</option>
                               </select>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleToggleUserLock(u);
+                                }}
+                                title={
+                                  u.status === "locked"
+                                    ? "Mở khóa tài khoản khách hàng"
+                                    : "Khóa tài khoản khách hàng"
+                                }
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                                  u.status === "locked"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                    : "border-red-200 bg-white text-red-700 hover:bg-red-50",
+                                )}
+                              >
+                                {u.status === "locked" ? (
+                                  <>
+                                    <Unlock className="h-3 w-3" />
+                                    <span>Mở khóa</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="h-3 w-3" />
+                                    <span>Khóa</span>
+                                  </>
+                                )}
+                              </button>
                             </div>
                           ) : (
                             <span className="text-[11px] font-medium text-[#8c7568]">Chỉ xem</span>
@@ -1215,15 +1756,54 @@ export function AdminErpView({
           <PortalPageHeader
             title="Nhân sự & Chi nhánh (RBAC)"
             badge={<StatusBadge tone="accent">{staffList.length} nhân sự</StatusBadge>}
+            actions={
+              canManageStaff ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManageBranches && (
+                    <button
+                      type="button"
+                      onClick={() => setIsNewBranchModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3.5 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+                    >
+                      <Building2 className="h-3.5 w-3.5" />
+                      <span>Thêm chi nhánh</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewStaffRole("store_manager");
+                      setIsNewStaffModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Thêm nhân viên</span>
+                  </button>
+                </div>
+              ) : undefined
+            }
           />
 
           <SectionCard
             title="Danh bạ nhân sự nội bộ"
-            description="Đồng bộ trực tiếp từ nari_identity.provisioned_identities trên PostgreSQL."
+            description="Đồng bộ trực tiếp từ nari_identity.provisioned_identities với nhật ký kiểm toán staff_audit_logs."
             actions={
-              <StatusBadge tone="warning">
-                Cấp/thu hồi quyền thực hiện qua Supabase SQL owner
-              </StatusBadge>
+              canManageStaff ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewStaffRole("store_manager");
+                    setIsNewStaffModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-[#faf5f0] px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Thêm nhân viên</span>
+                </button>
+              ) : (
+                <StatusBadge tone="neutral">Chỉ xem theo chi nhánh</StatusBadge>
+              )
             }
           >
             <div className="mb-5 flex flex-wrap items-center gap-2 text-xs">
@@ -1258,69 +1838,251 @@ export function AdminErpView({
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {filteredStaff.map((staff) => (
-                  <div
-                    key={staff.id}
-                    className="rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/35 p-4 transition hover:border-[#d8b89c] hover:bg-white"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="rounded-md bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#3d2e24]">
-                          {staff.employeeCode}
-                        </span>
-                        <h3 className="mt-1.5 text-sm font-bold text-[#1e1b18]">{staff.fullName}</h3>
-                        <p className="text-xs font-medium text-[#b86b4b]">{staff.roleLabel}</p>
+                {filteredStaff.map((staff) => {
+                  const isSelf = staff.id === authSession.id;
+                  const isActiveStaff = staff.status === "active";
+                  return (
+                    <div
+                      key={staff.id}
+                      className="rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/35 p-4 transition hover:border-[#d8b89c] hover:bg-white"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="rounded-md bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#3d2e24]">
+                            {staff.employeeCode}
+                          </span>
+                          <h3 className="mt-1.5 text-sm font-bold text-[#1e1b18]">{staff.fullName}</h3>
+                          <p className="text-xs font-medium text-[#b86b4b]">{staff.roleLabel}</p>
+                        </div>
+                        <StatusBadge
+                          tone={
+                            isActiveStaff
+                              ? "success"
+                              : staff.status === "inactive"
+                                ? "danger"
+                                : "warning"
+                          }
+                        >
+                          {isActiveStaff
+                            ? "Đang làm việc"
+                            : staff.status === "inactive"
+                              ? "Đã khóa"
+                              : "Nghỉ phép"}
+                        </StatusBadge>
                       </div>
-                      <StatusBadge tone={staff.status === "active" ? "success" : "warning"}>
-                        {staff.status === "active" ? "Đang làm việc" : "Nghỉ phép"}
-                      </StatusBadge>
-                    </div>
 
-                    <div className="mt-3 space-y-1.5 text-xs text-[#6e5a4f]">
-                      <p className="flex items-center gap-2 truncate">
-                        <Building2 className="h-3.5 w-3.5 shrink-0 text-[#9e7656]" />
-                        <span className="truncate">{staff.branchName}</span>
-                      </p>
-                      <p className="flex items-center gap-2 truncate">
-                        <Mail className="h-3.5 w-3.5 shrink-0 text-[#9e7656]" />
-                        <span className="truncate">{staff.email}</span>
-                      </p>
-                      <p className="flex items-center gap-2">
-                        <Phone className="h-3.5 w-3.5 shrink-0 text-[#9e7656]" />
-                        <span>{staff.phone}</span>
-                      </p>
-                    </div>
+                      <div className="mt-3 space-y-1.5 text-xs text-[#6e5a4f]">
+                        <p className="flex items-center gap-2 truncate">
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-[#9e7656]" />
+                          <span className="truncate">{staff.branchName}</span>
+                        </p>
+                        <p className="flex items-center gap-2 truncate">
+                          <Mail className="h-3.5 w-3.5 shrink-0 text-[#9e7656]" />
+                          <span className="truncate">{staff.email || "Chưa cập nhật email"}</span>
+                        </p>
+                        <p className="flex items-center gap-2">
+                          <Phone className="h-3.5 w-3.5 shrink-0 text-[#9e7656]" />
+                          <span>{staff.phone || "Chưa cập nhật SĐT"}</span>
+                        </p>
+                      </div>
 
-                    <div className="mt-3 border-t border-[#efe2d4] pt-3">
-                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8c7568]">
-                        Quyền truy cập
-                      </p>
-                      <div className="flex flex-wrap gap-1">
-                        {staff.permissions.slice(0, 4).map((perm) => (
-                          <span
-                            key={perm}
-                            className="rounded-md border border-[#efe2d4] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#5c493e]"
-                          >
-                            {perm}
-                          </span>
-                        ))}
-                        {staff.permissions.length > 4 && (
-                          <span className="rounded-md bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#5c493e]">
-                            +{staff.permissions.length - 4}
-                          </span>
+                      <div className="mt-3 border-t border-[#efe2d4] pt-3">
+                        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8c7568]">
+                          Quyền truy cập
+                        </p>
+                        <div className="flex flex-wrap gap-1">
+                          {staff.permissions.slice(0, 4).map((perm) => (
+                            <span
+                              key={perm}
+                              className="rounded-md border border-[#efe2d4] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#5c493e]"
+                            >
+                              {perm}
+                            </span>
+                          ))}
+                          {staff.permissions.length > 4 && (
+                            <span className="rounded-md bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#5c493e]">
+                              +{staff.permissions.length - 4}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#efe2d4] pt-3 text-[11px] text-[#8c7568]">
+                        <span>Cập nhật: {formatDateTime(staff.joinedAt)}</span>
+                        {canManageStaff ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditStaffModal(staff)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              <span>Chỉnh sửa</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              title={
+                                isSelf
+                                  ? "Không thể tự khóa tài khoản Quản trị viên của chính mình"
+                                  : isActiveStaff
+                                    ? "Khóa tài khoản nhân sự"
+                                    : "Kích hoạt lại nhân sự"
+                              }
+                              onClick={() => {
+                                void handleToggleStaffStatus(staff);
+                              }}
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45",
+                                isActiveStaff
+                                  ? "border-red-200 bg-white text-red-700 hover:bg-red-50"
+                                  : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+                              )}
+                            >
+                              {isActiveStaff ? (
+                                <>
+                                  <Lock className="h-3 w-3" />
+                                  <span>Khóa</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Unlock className="h-3 w-3" />
+                                  <span>Kích hoạt</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-medium text-[#6e5a4f]">Chỉ đọc</span>
                         )}
                       </div>
                     </div>
-
-                    <div className="mt-3 flex items-center justify-between pt-1 text-[11px] text-[#8c7568]">
-                      <span>Cập nhật: {formatDateTime(staff.joinedAt)}</span>
-                      <span className="font-medium text-[#6e5a4f]">Chỉ đọc</span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </SectionCard>
+
+          {/* Quản lý Chi nhánh / Cửa hàng */}
+          {canReadBranches && (
+            <SectionCard
+              title="Quản lý Chi nhánh / Cửa hàng"
+              description="Quản lý mạng lưới cửa hàng & kho Nari Home, bật/tắt giao nhanh NariNow 2H và trạng thái hoạt động."
+              actions={
+                canManageBranches ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsNewBranchModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3.5 py-1.5 text-xs font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Thêm chi nhánh</span>
+                  </button>
+                ) : (
+                  <StatusBadge tone="neutral">{branches.length} chi nhánh</StatusBadge>
+                )
+              }
+            >
+              {branches.length === 0 ? (
+                <EmptyStateCard
+                  icon={<Building2 className="h-6 w-6" />}
+                  title="Chưa có dữ liệu chi nhánh"
+                />
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-[#efe2d4]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#efe2d4] bg-[#faf5f0] text-[11px] font-semibold uppercase tracking-wider text-[#6e5a4f]">
+                      <tr>
+                        <th className="px-4 py-3">Mã / Chi nhánh</th>
+                        <th className="px-3 py-3">Địa chỉ & Khu vực</th>
+                        <th className="px-3 py-3">Hotline</th>
+                        <th className="px-3 py-3 text-center">NariNow 2H</th>
+                        <th className="px-3 py-3 text-center">Trạng thái</th>
+                        {canManageBranches && (
+                          <th className="px-4 py-3 text-right">Bật / Tắt nhanh</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#efe2d4]/70 bg-white">
+                      {branches.map((branch) => {
+                        const branchActive = branch.isActive !== false;
+                        const nowfreeEnabled = Boolean(branch.supportsNowfree2h);
+                        return (
+                          <tr key={branch.id} className="transition-colors hover:bg-[#faf5f0]/60">
+                            <td className="px-4 py-3">
+                              <span className="rounded bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#3d2e24]">
+                                {branch.code}
+                              </span>
+                              <div className="mt-1 font-semibold text-[#1e1b18]">{branch.name}</div>
+                            </td>
+                            <td className="px-3 py-3 text-[#5c493e]">
+                              <div className="max-w-[280px] truncate" title={branch.address}>
+                                {branch.address || "-"}
+                              </div>
+                              <div className="text-[11px] text-[#8c7568]">
+                                {[branch.district, branch.city].filter(Boolean).join(", ")}
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 font-mono text-[#3d2e24]">
+                              {branch.phone || "-"}
+                            </td>
+                            <td className="px-3 py-3 text-center">
+                              <StatusBadge tone={nowfreeEnabled ? "accent" : "neutral"}>
+                                {nowfreeEnabled ? "Hỗ trợ 2H" : "Tiêu chuẩn"}
+                              </StatusBadge>
+                            </td>
+                            <td className="px-3 py-3 text-center">
+                              <StatusBadge tone={branchActive ? "success" : "danger"}>
+                                {branchActive ? "Hoạt động" : "Tạm ngưng"}
+                              </StatusBadge>
+                            </td>
+                            {canManageBranches && (
+                              <td className="px-4 py-3 text-right">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleToggleBranchFlag(branch, {
+                                        supportsNowfree2h: !nowfreeEnabled,
+                                      });
+                                    }}
+                                    className={cn(
+                                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                                      nowfreeEnabled
+                                        ? "border-[#b86b4b]/40 bg-[#faf5f0] text-[#b86b4b] hover:bg-[#f6ece3]"
+                                        : "border-[#e6d5c5] bg-white text-[#6e5a4f] hover:bg-[#faf5f0]",
+                                    )}
+                                  >
+                                    {nowfreeEnabled ? "Tắt 2H" : "Bật 2H"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleToggleBranchFlag(branch, {
+                                        isActive: !branchActive,
+                                      });
+                                    }}
+                                    className={cn(
+                                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                                      branchActive
+                                        ? "border-red-200 bg-white text-red-700 hover:bg-red-50"
+                                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+                                    )}
+                                  >
+                                    {branchActive ? "Tạm ngưng" : "Kích hoạt"}
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </SectionCard>
+          )}
         </div>
       )}
 
@@ -1332,6 +2094,18 @@ export function AdminErpView({
           <PortalPageHeader
             title="Đơn hàng & Điều phối NariNow 2H"
             badge={<StatusBadge tone="accent">{orders.length} đơn hàng</StatusBadge>}
+            actions={
+              canWriteOrders ? (
+                <button
+                  type="button"
+                  onClick={openPosOrderModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tạo đơn hộ (POS)</span>
+                </button>
+              ) : undefined
+            }
           />
 
           <SectionCard
@@ -1497,6 +2271,19 @@ export function AdminErpView({
                                 Hoàn tất
                               </button>
                             )}
+                            {canConfirmPayment &&
+                              o.paymentStatus === "unpaid" &&
+                              o.status !== "cancelled" &&
+                              o.status !== "returned" && (
+                                <button
+                                  type="button"
+                                  onClick={() => openOrderDetailModal(o)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                                >
+                                  <CreditCard className="h-3 w-3" />
+                                  <span>Xác nhận thu tiền</span>
+                                </button>
+                              )}
                             {canWriteOrders && (o.status === "pending" || o.status === "confirmed") && (
                               <button
                                 type="button"
@@ -1517,7 +2304,16 @@ export function AdminErpView({
                             )}
                             <button
                               type="button"
-                              onClick={() => setSelectedOrder(o)}
+                              onClick={() => printPackingSlip(o)}
+                              title="In phiếu giao hàng"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#5c493e] transition hover:bg-[#faf5f0]"
+                            >
+                              <Printer className="h-3 w-3" />
+                              <span>In phiếu</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openOrderDetailModal(o)}
                               className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
                             >
                               Chi tiết
@@ -1542,6 +2338,18 @@ export function AdminErpView({
           <PortalPageHeader
             title="Tồn kho đa chi nhánh"
             badge={<StatusBadge tone="accent">{inventory.length} SKU</StatusBadge>}
+            actions={
+              isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => openTransferModal()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>Điều chuyển kho</span>
+                </button>
+              ) : undefined
+            }
           />
 
           <SectionCard
@@ -1670,7 +2478,7 @@ export function AdminErpView({
                         </td>
                         <td className="px-4 py-3 text-right">
                           {canWriteInventory ? (
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1692,6 +2500,26 @@ export function AdminErpView({
                                 className="rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#6e5a4f] transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
                               >
                                 - Xuất
+                              </button>
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => openTransferModal(item.sku)}
+                                  title="Điều chuyển tồn kho liên chi nhánh"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
+                                >
+                                  <ArrowLeftRight className="h-3 w-3" />
+                                  <span>Chuyển</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openReorderPointModal(item)}
+                                title="Chỉnh ngưỡng cảnh báo tồn kho (reorderPoint)"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-semibold text-[#5c493e] transition hover:bg-[#faf5f0]"
+                              >
+                                <SlidersHorizontal className="h-3 w-3" />
+                                <span>Ngưỡng báo</span>
                               </button>
                             </div>
                           ) : (
@@ -1920,6 +2748,23 @@ export function AdminErpView({
       )}
 
       {/* =================================================================== */}
+      {/* TAB: KHUYẾN MÃI & VOUCHER / FLASH SALE                              */}
+      {/* =================================================================== */}
+      {effectiveTab === "vouchers" && (canReadOrders || canManagePromotions) && (
+        <AdminVouchersPanel canManage={canManagePromotions} />
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB: BÁO CÁO DOANH THU & BẢO HÀNH RMA                               */}
+      {/* =================================================================== */}
+      {effectiveTab === "analytics_rma" && (canReadAnalytics || canManageWarranty) && (
+        <AdminAnalyticsRmaPanel
+          canReadAnalytics={canReadAnalytics}
+          canManageWarranty={canManageWarranty}
+        />
+      )}
+
+      {/* =================================================================== */}
       {/* MODAL: THÊM KHÁCH HÀNG MỚI                                          */}
       {/* =================================================================== */}
       {isNewUserModalOpen && canManageUsers && (
@@ -2105,15 +2950,15 @@ export function AdminErpView({
                 <select
                   value={
                     stockAdjustBranch ||
-                    branches[0]?.id ||
+                    activeBranches[0]?.id ||
                     selectedInventoryItem.branchStock[0]?.branchId ||
                     ""
                   }
                   onChange={(e) => setStockAdjustBranch(e.target.value)}
                   className={modalInputClass}
                 >
-                  {(branches.length > 0
-                    ? branches
+                  {(activeBranches.length > 0
+                    ? activeBranches
                     : selectedInventoryItem.branchStock.map((b) => ({
                         id: b.branchId,
                         code: b.branchCode || b.branchId,
@@ -2163,28 +3008,38 @@ export function AdminErpView({
       )}
 
       {/* =================================================================== */}
-      {/* MODAL: CHI TIẾT ĐƠN HÀNG                                            */}
+      {/* MODAL: CHI TIẾT ĐƠN HÀNG (THU TIỀN, IN PHIẾU, VẬN ĐƠN & GHI CHÚ)    */}
       {/* =================================================================== */}
       {selectedOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
               <div>
                 <h3 className="font-display text-base font-semibold text-[#3d2e24]">
                   Chi tiết đơn hàng {selectedOrder.orderCode}
                 </h3>
                 <p className="text-xs text-[#7c685c]">
-                  Đặt lúc: {formatDateTime(selectedOrder.createdAt)}
+                  Đặt lúc: {formatDateTime(selectedOrder.createdAt)} · {selectedOrder.branchName}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                aria-label="Đóng chi tiết đơn hàng"
-                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => printPackingSlip(selectedOrder)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-[#faf5f0] px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>In phiếu giao hàng</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  aria-label="Đóng chi tiết đơn hàng"
+                  className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 space-y-4 text-xs">
@@ -2201,6 +3056,24 @@ export function AdminErpView({
                   <span className="shrink-0 font-medium text-[#6e5a4f]">Địa chỉ giao:</span>
                   <span className="text-right text-[#3d2e24]">{selectedOrder.shippingAddress}</span>
                 </div>
+                {(selectedOrder.shippingCarrier || selectedOrder.trackingCode) && (
+                  <div className="flex items-center justify-between border-t border-[#e6d5c5] pt-1.5">
+                    <span className="font-medium text-[#6e5a4f]">Vận đơn:</span>
+                    <span className="font-mono font-semibold text-[#3d2e24]">
+                      {[selectedOrder.shippingCarrier, selectedOrder.trackingCode]
+                        .filter(Boolean)
+                        .join(" - ")}
+                    </span>
+                  </div>
+                )}
+                {selectedOrder.paymentReference && (
+                  <div className="flex items-center justify-between border-t border-[#e6d5c5] pt-1.5">
+                    <span className="font-medium text-[#6e5a4f]">Mã đối soát TT:</span>
+                    <span className="font-mono font-semibold text-emerald-700">
+                      {selectedOrder.paymentReference}
+                    </span>
+                  </div>
+                )}
                 {selectedOrder.notes && (
                   <div className="mt-2 border-t border-[#e6d5c5] pt-2 text-amber-800">
                     <b>Ghi chú:</b> {selectedOrder.notes}
@@ -2235,7 +3108,16 @@ export function AdminErpView({
               <div className="flex items-center justify-between rounded-xl border border-[#efe2d4] bg-[#faf5f0] p-3.5 text-xs">
                 <div>
                   <p className="text-[#6e5a4f]">Phương thức thanh toán:</p>
-                  <p className="font-semibold text-[#3d2e24]">{selectedOrder.paymentMethod}</p>
+                  <div className="mt-0.5 flex items-center gap-2">
+                    <span className="font-semibold text-[#3d2e24]">
+                      {selectedOrder.paymentMethod}
+                    </span>
+                    <StatusBadge
+                      tone={selectedOrder.paymentStatus === "paid" ? "success" : "warning"}
+                    >
+                      {selectedOrder.paymentStatus === "paid" ? "Đã thanh toán" : "Chưa thanh toán"}
+                    </StatusBadge>
+                  </div>
                 </div>
                 <div className="text-right">
                   <p className="text-[#6e5a4f]">Tổng thanh toán:</p>
@@ -2244,6 +3126,90 @@ export function AdminErpView({
                   </p>
                 </div>
               </div>
+
+              {/* Manual Payment Reconciliation */}
+              {canConfirmPayment &&
+                selectedOrder.paymentStatus === "unpaid" &&
+                selectedOrder.status !== "cancelled" &&
+                selectedOrder.status !== "returned" && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
+                    <div className="flex items-center gap-1.5 font-semibold text-emerald-900">
+                      <CreditCard className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>Đối soát &amp; xác nhận đã thu tiền</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-emerald-800/80">
+                      Nhập mã giao dịch VietQR hoặc số biên lai thu hộ COD (tùy chọn), sau đó xác nhận để chốt trạng thái Đã thanh toán.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={orderPaymentRef}
+                        onChange={(e) => setOrderPaymentRef(e.target.value)}
+                        placeholder="Mã giao dịch VietQR / biên lai COD..."
+                        className="min-w-[200px] flex-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs text-[#1e1b18] placeholder:text-[#9c877a] focus:border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={isConfirmingPayment}
+                        onClick={() => {
+                          void handleConfirmOrderPayment(selectedOrder);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>
+                          {isConfirmingPayment ? "Đang xác nhận..." : "Xác nhận đã thu tiền"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {/* Quick Note & Shipping Tracking Form */}
+              {canNoteOrders && (
+                <form
+                  onSubmit={(e) => {
+                    void handleAddOrderNote(e);
+                  }}
+                  className="space-y-2.5 rounded-xl border border-[#efe2d4] bg-[#faf5f0]/50 p-3.5"
+                >
+                  <p className="font-semibold text-[#3d2e24]">
+                    Cập nhật Ghi chú CSKH &amp; Mã vận đơn
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={orderCarrierDraft}
+                      onChange={(e) => setOrderCarrierDraft(e.target.value)}
+                      placeholder="Đơn vị vận chuyển (GHTK, GHN, Ahamove...)"
+                      className={modalInputClass}
+                    />
+                    <input
+                      type="text"
+                      value={orderTrackingDraft}
+                      onChange={(e) => setOrderTrackingDraft(e.target.value)}
+                      placeholder="Mã vận đơn (Tracking code)"
+                      className={modalInputClass}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={orderNoteDraft}
+                      onChange={(e) => setOrderNoteDraft(e.target.value)}
+                      placeholder="Ghi chú xử lý nội bộ / CSKH (lưu vào lịch sử đơn)..."
+                      className={cn(modalInputClass, "min-w-[200px] flex-1")}
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSubmittingOrderNote}
+                      className="rounded-xl bg-[#b86b4b] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#9f593c] disabled:opacity-50"
+                    >
+                      {isSubmittingOrderNote ? "Đang lưu..." : "Lưu ghi chú"}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {/* Order Status Events Timeline */}
               <div>
@@ -2314,6 +3280,950 @@ export function AdminErpView({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: THÊM NHÂN VIÊN MỚI                                           */}
+      {/* =================================================================== */}
+      {isNewStaffModalOpen && canManageStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
+              <h3 className="font-display text-base font-semibold text-[#3d2e24]">
+                Thêm nhân viên nội bộ mới
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsNewStaffModalOpen(false)}
+                aria-label="Đóng hộp thoại thêm nhân viên"
+                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const form = e.target as HTMLFormElement;
+                const fd = new FormData(form);
+                const fullName = String(fd.get("fullName") || "").trim();
+                const email = String(fd.get("email") || "").trim();
+                const phone = String(fd.get("phone") || "").trim();
+                const role = newStaffRole;
+                const branchId = role === "admin" ? "" : String(fd.get("branchId") || "").trim();
+                const password = String(fd.get("password") || "");
+                const note = String(fd.get("note") || "").trim();
+
+                setIsSubmittingStaff(true);
+                try {
+                  const res = await fetch("/api/admin/staff", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      fullName,
+                      email,
+                      phone,
+                      role,
+                      branchId,
+                      password,
+                      note,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (data.success) {
+                    if (data.staff) {
+                      setStaffList((prev) => [
+                        data.staff,
+                        ...prev.filter((s) => s.id !== data.staff.id),
+                      ]);
+                    } else {
+                      await refreshAllData();
+                    }
+                    showToast(data.message || `Đã tạo nhân sự ${fullName}`);
+                    setIsNewStaffModalOpen(false);
+                  } else {
+                    showToast(data.error || "Không thể tạo tài khoản nhân sự");
+                  }
+                } catch {
+                  showToast("Lỗi kết nối khi tạo nhân sự");
+                } finally {
+                  setIsSubmittingStaff(false);
+                }
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Họ và tên *</label>
+                <input
+                  name="fullName"
+                  required
+                  placeholder="Ví dụ: Trần Minh Quân"
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Email đăng nhập *</label>
+                  <input
+                    name="email"
+                    type="email"
+                    required
+                    placeholder="quan.tran@narihome.vn"
+                    className={modalInputClass}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Số điện thoại</label>
+                  <input
+                    name="phone"
+                    placeholder="0901234567"
+                    className={modalInputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Vai trò RBAC *</label>
+                  <select
+                    name="role"
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value as StaffRole)}
+                    className={modalInputClass}
+                  >
+                    <option value="store_manager">Quản lý cửa hàng</option>
+                    <option value="warehouse_staff">Nhân viên kho</option>
+                    <option value="cs_agent">Chuyên viên CSKH</option>
+                    <option value="admin">Quản trị viên HQ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">
+                    Chi nhánh công tác {newStaffRole !== "admin" ? "*" : ""}
+                  </label>
+                  {newStaffRole === "admin" ? (
+                    <input
+                      readOnly
+                      value="Toàn hệ thống (HQ)"
+                      className={cn(modalInputClass, "bg-[#f6ece3]/70 text-[#7c685c]")}
+                    />
+                  ) : (
+                    <select
+                      name="branchId"
+                      required
+                      defaultValue={activeBranches[0]?.id || ""}
+                      className={modalInputClass}
+                    >
+                      {activeBranches.length === 0 && (
+                        <option value="">Chưa có chi nhánh hoạt động</option>
+                      )}
+                      {activeBranches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} - {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">
+                  Mật khẩu tạm (tùy chọn, tối thiểu 8 ký tự)
+                </label>
+                <input
+                  name="password"
+                  type="password"
+                  minLength={8}
+                  placeholder="Để trống để gửi email mời kích hoạt..."
+                  className={modalInputClass}
+                />
+                <p className="mt-1 text-[11px] text-[#7c685c]">
+                  Nếu để trống mật khẩu, hệ thống sẽ tự động gửi email mời kích hoạt để nhân viên tự thiết lập mật khẩu đăng nhập.
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Ghi chú cấp quyền</label>
+                <input
+                  name="note"
+                  placeholder="Ví dụ: Tuyển mới ca sáng chi nhánh Quận 1"
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setIsNewStaffModalOpen(false)}
+                  className="rounded-xl px-3.5 py-2 font-medium text-[#6e5a4f] hover:bg-[#faf5f0]"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingStaff}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {isSubmittingStaff ? "Đang tạo..." : "Tạo nhân viên"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: CHỈNH SỬA NHÂN SỰ                                            */}
+      {/* =================================================================== */}
+      {editingStaff && canManageStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#3d2e24]">
+                  Chỉnh sửa hồ sơ nhân sự
+                </h3>
+                <p className="font-mono text-[11px] text-[#7c685c]">
+                  {editingStaff.employeeCode} · {editingStaff.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStaff(null)}
+                aria-label="Đóng hộp thoại chỉnh sửa nhân sự"
+                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                void handleUpdateStaffSubmit(e);
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Họ và tên *</label>
+                <input
+                  required
+                  value={editStaffFullName}
+                  onChange={(e) => setEditStaffFullName(e.target.value)}
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Số điện thoại</label>
+                <input
+                  value={editStaffPhone}
+                  onChange={(e) => setEditStaffPhone(e.target.value)}
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Vai trò RBAC *</label>
+                  <select
+                    value={editStaffRole}
+                    onChange={(e) => setEditStaffRole(e.target.value as StaffRole)}
+                    disabled={editingStaff.id === authSession.id}
+                    className={modalInputClass}
+                  >
+                    <option value="store_manager">Quản lý cửa hàng</option>
+                    <option value="warehouse_staff">Nhân viên kho</option>
+                    <option value="cs_agent">Chuyên viên CSKH</option>
+                    <option value="admin">Quản trị viên HQ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">
+                    Chi nhánh {editStaffRole !== "admin" ? "*" : ""}
+                  </label>
+                  {editStaffRole === "admin" ? (
+                    <input
+                      readOnly
+                      value="Toàn hệ thống (HQ)"
+                      className={cn(modalInputClass, "bg-[#f6ece3]/70 text-[#7c685c]")}
+                    />
+                  ) : (
+                    <select
+                      required
+                      value={editStaffBranchId}
+                      onChange={(e) => setEditStaffBranchId(e.target.value)}
+                      className={modalInputClass}
+                    >
+                      <option value="">Chọn chi nhánh...</option>
+                      {activeBranches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} - {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Ghi chú thay đổi</label>
+                <input
+                  value={editStaffNote}
+                  onChange={(e) => setEditStaffNote(e.target.value)}
+                  placeholder="Lý do điều chuyển chi nhánh hoặc cập nhật vai trò..."
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingStaff(null)}
+                  className="rounded-xl px-3.5 py-2 font-medium text-[#6e5a4f] hover:bg-[#faf5f0]"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingStaff}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {isSubmittingStaff ? "Đang lưu..." : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: THÊM CHI NHÁNH / CỬA HÀNG MỚI                                */}
+      {/* =================================================================== */}
+      {isNewBranchModalOpen && canManageBranches && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
+              <h3 className="font-display text-base font-semibold text-[#3d2e24]">
+                Thêm chi nhánh / cửa hàng mới
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsNewBranchModalOpen(false)}
+                aria-label="Đóng hộp thoại thêm chi nhánh"
+                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const form = e.target as HTMLFormElement;
+                const fd = new FormData(form);
+                setIsSubmittingBranch(true);
+                try {
+                  const res = await fetch("/api/admin/branches", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      code: String(fd.get("code") || "").trim().toUpperCase(),
+                      name: String(fd.get("name") || "").trim(),
+                      address: String(fd.get("address") || "").trim(),
+                      district: String(fd.get("district") || "").trim(),
+                      city: String(fd.get("city") || "").trim(),
+                      phone: String(fd.get("phone") || "").trim(),
+                      supportsNowfree2h: fd.get("supportsNowfree2h") === "on",
+                      isActive: fd.get("isActive") === "on",
+                    }),
+                  });
+                  const data = await res.json();
+                  if (data.success && data.branch) {
+                    setBranches((prev) => [data.branch, ...prev]);
+                    showToast(data.message || `Đã tạo chi nhánh ${data.branch.name}`);
+                    setIsNewBranchModalOpen(false);
+                  } else {
+                    showToast(data.error || "Không thể tạo chi nhánh mới");
+                  }
+                } catch {
+                  showToast("Lỗi kết nối khi tạo chi nhánh");
+                } finally {
+                  setIsSubmittingBranch(false);
+                }
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Mã chi nhánh *</label>
+                  <input
+                    name="code"
+                    required
+                    placeholder="Ví dụ: HCMQ3"
+                    className={cn(modalInputClass, "font-mono uppercase")}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Hotline / SĐT *</label>
+                  <input
+                    name="phone"
+                    required
+                    placeholder="18006324 hoặc 02838221234"
+                    className={modalInputClass}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Tên chi nhánh *</label>
+                <input
+                  name="name"
+                  required
+                  placeholder="Ví dụ: Nari Home Nguyễn Đình Chiểu - Q3"
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Địa chỉ cụ thể *</label>
+                <input
+                  name="address"
+                  required
+                  placeholder="Số nhà, tên đường, phường..."
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Quận / Huyện *</label>
+                  <input
+                    name="district"
+                    required
+                    placeholder="Quận 3"
+                    className={modalInputClass}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Tỉnh / Thành phố *</label>
+                  <input
+                    name="city"
+                    required
+                    placeholder="TP. Hồ Chí Minh"
+                    className={modalInputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-5 rounded-xl border border-[#efe2d4] bg-[#faf5f0]/60 px-3.5 py-2.5">
+                <label className="inline-flex items-center gap-2 font-medium text-[#3d2e24]">
+                  <input
+                    type="checkbox"
+                    name="supportsNowfree2h"
+                    defaultChecked
+                    className="h-4 w-4 accent-[#3d2e24]"
+                  />
+                  <span>Hỗ trợ giao nhanh NariNow 2H</span>
+                </label>
+                <label className="inline-flex items-center gap-2 font-medium text-[#3d2e24]">
+                  <input
+                    type="checkbox"
+                    name="isActive"
+                    defaultChecked
+                    className="h-4 w-4 accent-[#3d2e24]"
+                  />
+                  <span>Đang hoạt động</span>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setIsNewBranchModalOpen(false)}
+                  className="rounded-xl px-3.5 py-2 font-medium text-[#6e5a4f] hover:bg-[#faf5f0]"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingBranch}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {isSubmittingBranch ? "Đang lưu..." : "Tạo chi nhánh"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: TẠO ĐƠN HỘ (POS)                                             */}
+      {/* =================================================================== */}
+      {isPosOrderModalOpen && canWriteOrders && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#3d2e24]">
+                  Tạo đơn hàng hộ khách (POS / Hotline)
+                </h3>
+                <p className="text-xs text-[#7c685c]">
+                  Tự động giữ tồn kho chi nhánh và phát sinh mã đơn ERP chuẩn.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPosOrderModalOpen(false)}
+                aria-label="Đóng hộp thoại tạo đơn POS"
+                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                void handleCreatePosOrder(e);
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Chi nhánh xuất đơn *</label>
+                  <select
+                    required
+                    value={posBranchId}
+                    disabled={!isAdmin && Boolean(authSession.branchId)}
+                    onChange={(e) => setPosBranchId(e.target.value)}
+                    className={modalInputClass}
+                  >
+                    {(activeBranches.length > 0 ? activeBranches : branches).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} - {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Hình thức giao hàng</label>
+                  <select
+                    value={posDeliveryType}
+                    onChange={(e) => setPosDeliveryType(e.target.value)}
+                    className={modalInputClass}
+                  >
+                    <option value="NariNow 2H">NariNow 2H</option>
+                    <option value="Giao tiêu chuẩn">Giao tiêu chuẩn</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Tên người nhận *</label>
+                  <input
+                    required
+                    value={posRecipientName}
+                    onChange={(e) => setPosRecipientName(e.target.value)}
+                    placeholder="Nguyễn Thị Lan"
+                    className={modalInputClass}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Số điện thoại nhận *</label>
+                  <input
+                    required
+                    value={posRecipientPhone}
+                    onChange={(e) => setPosRecipientPhone(e.target.value)}
+                    placeholder="0901234567"
+                    className={modalInputClass}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Địa chỉ giao hàng *</label>
+                <input
+                  required
+                  value={posShippingAddress}
+                  onChange={(e) => setPosShippingAddress(e.target.value)}
+                  placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành..."
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Phương thức thanh toán</label>
+                  <select
+                    value={posPaymentMethod}
+                    onChange={(e) => setPosPaymentMethod(e.target.value)}
+                    className={modalInputClass}
+                  >
+                    <option value="cod">Thanh toán khi nhận hàng (COD)</option>
+                    <option value="vietqr">Chuyển khoản VietQR</option>
+                    <option value="bank_transfer">Chuyển khoản ngân hàng</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Ghi chú đơn hàng</label>
+                  <input
+                    value={posNotes}
+                    onChange={(e) => setPosNotes(e.target.value)}
+                    placeholder="Ghi chú giao giờ hành chính, gói quà..."
+                    className={modalInputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-[#efe2d4] bg-[#faf5f0]/50 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#3d2e24]">Sản phẩm đặt mua *</span>
+                  <button
+                    type="button"
+                    disabled={inventory.length === 0}
+                    onClick={() => {
+                      const nextSku = inventory[0]?.sku || "";
+                      if (!nextSku) return;
+                      setPosItems((prev) => [...prev, { sku: nextSku, quantity: 1 }]);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] hover:bg-[#f6ece3] disabled:opacity-50"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Thêm dòng SKU</span>
+                  </button>
+                </div>
+
+                {inventory.length === 0 ? (
+                  <p className="text-[11px] text-amber-800">
+                    Chưa có danh sách tồn kho để chọn SKU. Vui lòng đồng bộ tồn kho trước.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {posItems.map((line, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <select
+                          value={line.sku}
+                          onChange={(e) => {
+                            const nextSku = e.target.value;
+                            setPosItems((prev) =>
+                              prev.map((item, idx) =>
+                                idx === index ? { ...item, sku: nextSku } : item,
+                              ),
+                            );
+                          }}
+                          className={cn(modalInputClass, "flex-1")}
+                        >
+                          {inventory.map((inv) => (
+                            <option key={inv.sku} value={inv.sku}>
+                              {inv.sku} — {inv.productName} ({formatVND(inv.price)} · Còn {inv.availableStock})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={line.quantity}
+                          onChange={(e) => {
+                            const nextQty = Math.max(1, parseInt(e.target.value, 10) || 1);
+                            setPosItems((prev) =>
+                              prev.map((item, idx) =>
+                                idx === index ? { ...item, quantity: nextQty } : item,
+                              ),
+                            );
+                          }}
+                          aria-label="Số lượng sản phẩm"
+                          className="w-20 rounded-xl border border-[#e6d5c5] bg-white px-2.5 py-2 text-center font-semibold text-[#1e1b18] focus:border-[#b86b4b] focus:outline-none"
+                        />
+                        {posItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPosItems((prev) => prev.filter((_, idx) => idx !== index))
+                            }
+                            aria-label="Xóa dòng sản phẩm"
+                            className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between border-t border-[#e6d5c5] pt-2 text-xs">
+                  <span className="text-[#6e5a4f]">Tạm tính tiền hàng:</span>
+                  <span className="font-bold text-[#b86b4b]">
+                    {formatVND(
+                      posItems.reduce((sum, line) => {
+                        const matched = inventory.find((inv) => inv.sku === line.sku);
+                        return sum + (matched ? matched.price * line.quantity : 0);
+                      }, 0),
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setIsPosOrderModalOpen(false)}
+                  className="rounded-xl px-3.5 py-2 font-medium text-[#6e5a4f] hover:bg-[#faf5f0]"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingPos || posItems.length === 0}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {isSubmittingPos ? "Đang tạo đơn..." : "Tạo đơn POS"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: ĐIỀU CHUYỂN TỒN KHO LIÊN CHI NHÁNH                           */}
+      {/* =================================================================== */}
+      {isTransferModalOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#3d2e24]">
+                  Điều chuyển tồn kho liên chi nhánh
+                </h3>
+                <p className="text-xs text-[#7c685c]">
+                  Chuyển tồn kho nguyên tử (atomic) và ghi nhận 2 bút toán Audit Trail đối ứng.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTransferModalOpen(false)}
+                aria-label="Đóng hộp thoại điều chuyển kho"
+                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                void handleExecuteStockTransfer(e);
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Sản phẩm (SKU) *</label>
+                <select
+                  required
+                  value={transferSku}
+                  onChange={(e) => setTransferSku(e.target.value)}
+                  className={modalInputClass}
+                >
+                  {inventory.map((inv) => (
+                    <option key={inv.sku} value={inv.sku}>
+                      {inv.sku} — {inv.productName} (Khả dụng: {inv.availableStock})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Kho xuất *</label>
+                  <select
+                    required
+                    value={transferFromBranchId}
+                    onChange={(e) => setTransferFromBranchId(e.target.value)}
+                    className={modalInputClass}
+                  >
+                    {(activeBranches.length > 0 ? activeBranches : branches).map((b) => {
+                      const skuRow = inventory.find((i) => i.sku === transferSku);
+                      const brBal = skuRow?.branchStock.find((bs) => bs.branchId === b.id);
+                      const avail =
+                        brBal?.availableQuantity ??
+                        (brBal ? Math.max(0, brBal.quantity - (brBal.reservedQuantity ?? 0)) : 0);
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {b.code} - {b.name} ({avail} sp)
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#5c493e]">Kho nhận *</label>
+                  <select
+                    required
+                    value={transferToBranchId}
+                    onChange={(e) => setTransferToBranchId(e.target.value)}
+                    className={modalInputClass}
+                  >
+                    {(activeBranches.length > 0 ? activeBranches : branches).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} - {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">
+                  Số lượng điều chuyển *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={100000}
+                  value={transferQuantity}
+                  onChange={(e) => setTransferQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                  className={cn(modalInputClass, "font-bold")}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Lý do điều chuyển</label>
+                <textarea
+                  rows={2}
+                  value={transferReason}
+                  onChange={(e) => setTransferReason(e.target.value)}
+                  className={modalInputClass}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setIsTransferModalOpen(false)}
+                  className="rounded-xl px-3.5 py-2 font-medium text-[#6e5a4f] hover:bg-[#faf5f0]"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingTransfer}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {isSubmittingTransfer ? "Đang chuyển..." : "Xác nhận điều chuyển"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL: CẬP NHẬT NGƯỠNG CẢNH BÁO TỒN KHO (REORDER POINT)             */}
+      {/* =================================================================== */}
+      {reorderModalItem && canWriteInventory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1b18]/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl border border-[#e6d5c5] bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#efe2d4] pb-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#3d2e24]">
+                  Cập nhật ngưỡng cảnh báo tồn kho
+                </h3>
+                <p className="font-mono text-xs text-[#7c685c]">SKU: {reorderModalItem.sku}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReorderModalItem(null)}
+                aria-label="Đóng hộp thoại ngưỡng cảnh báo"
+                className="rounded-lg p-1 text-[#7c685c] hover:bg-[#faf5f0]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                void handleUpdateReorderPoint(e);
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div className="rounded-xl border border-[#efe2d4] bg-[#faf5f0] p-3">
+                <p className="font-semibold text-[#1e1b18]">{reorderModalItem.productName}</p>
+                <p className="mt-1 text-[#6e5a4f]">
+                  Ngưỡng hiện tại: <b className="text-[#3d2e24]">{reorderModalItem.reorderPoint} sp</b> · Khả dụng:{" "}
+                  <b className="text-[#3d2e24]">{reorderModalItem.availableStock} sp</b>
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">Chi nhánh áp dụng *</label>
+                <select
+                  required
+                  value={reorderBranchId}
+                  disabled={!isAdmin && Boolean(authSession.branchId)}
+                  onChange={(e) => setReorderBranchId(e.target.value)}
+                  className={modalInputClass}
+                >
+                  {(activeBranches.length > 0
+                    ? activeBranches
+                    : reorderModalItem.branchStock.map((b) => ({
+                        id: b.branchId,
+                        code: b.branchCode || b.branchId,
+                        name: b.branchName,
+                      }))
+                  ).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code ? `${b.code} - ` : ""}
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#5c493e]">
+                  Ngưỡng cảnh báo mới (reorderPoint) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={100000}
+                  value={reorderPointValue}
+                  onChange={(e) =>
+                    setReorderPointValue(Math.max(0, parseInt(e.target.value, 10) || 0))
+                  }
+                  className={cn(modalInputClass, "font-bold")}
+                />
+                <p className="mt-1 text-[11px] text-[#7c685c]">
+                  Hệ thống sẽ cảnh báo &quot;Sắp hết hàng&quot; khi số lượng khả dụng nhỏ hơn hoặc bằng ngưỡng này.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setReorderModalItem(null)}
+                  className="rounded-xl px-3.5 py-2 font-medium text-[#6e5a4f] hover:bg-[#faf5f0]"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReorder}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
+                >
+                  {isSubmittingReorder ? "Đang lưu..." : "Lưu ngưỡng cảnh báo"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

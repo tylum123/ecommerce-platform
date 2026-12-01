@@ -32,9 +32,9 @@ export const PRIVATE_LOGIN_PATH = "/dang-nhap?reason=unavailable";
 // Grants come from this policy, never a browser-supplied permissions array.
 const ROLE_GRANTS: Record<AuthRole, readonly string[]> = {
   admin: [], // Highest role; covers future modules without manually adding grants.
-  store_manager: ["orders:read", "orders:write", "inventory:read", "staff:read", "users:read", "reports:branch"],
-  warehouse_staff: ["inventory:read", "inventory:write", "orders:read", "orders:pack", "shipping:dispatch"],
-  cs_agent: ["orders:read", "orders:support", "users:read", "tickets:manage"],
+  store_manager: ["orders:read", "orders:write", "orders:payment", "inventory:read", "staff:read", "users:read", "branches:read", "reports:branch"],
+  warehouse_staff: ["inventory:read", "inventory:write", "orders:read", "orders:pack", "shipping:dispatch", "branches:read"],
+  cs_agent: ["orders:read", "orders:support", "orders:cancel_pending", "users:read", "tickets:manage", "warranty:manage", "branches:read"],
   customer: ["portal:profile", "portal:orders", "portal:address"],
 };
 

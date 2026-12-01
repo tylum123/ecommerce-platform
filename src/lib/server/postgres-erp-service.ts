@@ -105,9 +105,13 @@ function mapUserRow(row: Record<string, unknown>): UserRecord {
     totalSpent: asInt(row.total_spent, 0),
     ordersCount: asInt(row.orders_count, 0),
     address: typeof row.default_address === "string" ? row.default_address : "",
-    status: "active",
+    status: row.is_locked === true ? "locked" : "active",
     createdAt: asTimestamp(row.created_at),
   };
+}
+
+function isUndefinedColumnError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "42703");
 }
 
 /** List customer CRM profiles joined with real non-cancelled order totals. */
@@ -115,10 +119,6 @@ export async function listPostgresAdminUsers(
   database: CatalogSqlDatabase,
   filter?: { search?: string; tier?: string; status?: string },
 ): Promise<UserRecord[]> {
-  if (filter?.status === "locked") {
-    return [];
-  }
-
   const conditions: string[] = [];
   const values: unknown[] = [];
 
@@ -136,28 +136,60 @@ export async function listPostgresAdminUsers(
     );
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const result = await database.query(
-    `SELECT cp.user_id, cp.email, cp.full_name, cp.phone, cp.default_address,
-            cp.tier, cp.loyalty_points, cp.created_at,
-            COALESCE(agg.orders_count, 0)::int AS orders_count,
-            COALESCE(agg.total_spent, 0)::bigint AS total_spent
-     FROM nari_identity.customer_profiles cp
-     LEFT JOIN (
-       SELECT user_id,
-              COUNT(*)::int AS orders_count,
-              COALESCE(SUM(total_amount), 0)::bigint AS total_spent
-       FROM nari_orders.orders
-       WHERE status <> 'cancelled' AND user_id IS NOT NULL
-       GROUP BY user_id
-     ) agg ON agg.user_id = cp.user_id
-     ${whereClause}
-     ORDER BY cp.created_at DESC, cp.user_id ASC
-     LIMIT 200`,
-    values,
-  );
+  const lockedConditions = [...conditions];
+  if (filter?.status === "locked") {
+    lockedConditions.push("cp.is_locked = true");
+  } else if (filter?.status === "active") {
+    lockedConditions.push("cp.is_locked = false");
+  }
 
-  return result.rows.map(mapUserRow);
+  const lockedWhere = lockedConditions.length > 0 ? `WHERE ${lockedConditions.join(" AND ")}` : "";
+  try {
+    const result = await database.query(
+      `SELECT cp.user_id, cp.email, cp.full_name, cp.phone, cp.default_address,
+              cp.tier, cp.loyalty_points, cp.is_locked, cp.created_at,
+              COALESCE(agg.orders_count, 0)::int AS orders_count,
+              COALESCE(agg.total_spent, 0)::bigint AS total_spent
+       FROM nari_identity.customer_profiles cp
+       LEFT JOIN (
+         SELECT user_id,
+                COUNT(*)::int AS orders_count,
+                COALESCE(SUM(total_amount), 0)::bigint AS total_spent
+         FROM nari_orders.orders
+         WHERE status <> 'cancelled' AND user_id IS NOT NULL
+         GROUP BY user_id
+       ) agg ON agg.user_id = cp.user_id
+       ${lockedWhere}
+       ORDER BY cp.created_at DESC, cp.user_id ASC
+       LIMIT 200`,
+      values,
+    );
+    return result.rows.map(mapUserRow);
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    if (filter?.status === "locked") return [];
+    const fallbackWhere = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const result = await database.query(
+      `SELECT cp.user_id, cp.email, cp.full_name, cp.phone, cp.default_address,
+              cp.tier, cp.loyalty_points, cp.created_at,
+              COALESCE(agg.orders_count, 0)::int AS orders_count,
+              COALESCE(agg.total_spent, 0)::bigint AS total_spent
+       FROM nari_identity.customer_profiles cp
+       LEFT JOIN (
+         SELECT user_id,
+                COUNT(*)::int AS orders_count,
+                COALESCE(SUM(total_amount), 0)::bigint AS total_spent
+         FROM nari_orders.orders
+         WHERE status <> 'cancelled' AND user_id IS NOT NULL
+         GROUP BY user_id
+       ) agg ON agg.user_id = cp.user_id
+       ${fallbackWhere}
+       ORDER BY cp.created_at DESC, cp.user_id ASC
+       LIMIT 200`,
+      values,
+    );
+    return result.rows.map(mapUserRow);
+  }
 }
 
 export interface ValidatedAdminCustomerInput {
@@ -418,24 +450,46 @@ export async function listPostgresAdminStaff(
   }
 
   const search = filter?.search?.trim();
+  const baseConditions = [...conditions];
+  const enrichedConditions = [...conditions];
   if (search) {
     values.push(`%${escapeLikePattern(search)}%`);
     const p = `$${values.length}`;
-    conditions.push(`(pi.full_name ILIKE ${p} ESCAPE '\\' OR COALESCE(cp.email, '') ILIKE ${p} ESCAPE '\\')`);
+    baseConditions.push(`(pi.full_name ILIKE ${p} ESCAPE '\\' OR COALESCE(cp.email, '') ILIKE ${p} ESCAPE '\\')`);
+    enrichedConditions.push(
+      `(pi.full_name ILIKE ${p} ESCAPE '\\' OR COALESCE(NULLIF(pi.email, ''), cp.email, '') ILIKE ${p} ESCAPE '\\')`,
+    );
   }
 
-  const result = await database.query(
-    `SELECT pi.user_id, pi.role, pi.active, pi.full_name, pi.branch_id, pi.updated_at,
-            b.name AS branch_name,
-            COALESCE(cp.email, '') AS email,
-            COALESCE(cp.phone, '') AS phone
-     FROM nari_identity.provisioned_identities pi
-     LEFT JOIN nari_catalog.branches b ON b.id = pi.branch_id
-     LEFT JOIN nari_identity.customer_profiles cp ON cp.user_id = pi.user_id
-     WHERE ${conditions.join(" AND ")}
-     ORDER BY pi.updated_at DESC, pi.user_id ASC`,
-    values,
-  );
+  let result;
+  try {
+    result = await database.query(
+      `SELECT pi.user_id, pi.role, pi.active, pi.full_name, pi.branch_id, pi.updated_at,
+              b.name AS branch_name,
+              COALESCE(NULLIF(pi.email, ''), cp.email, '') AS email,
+              COALESCE(NULLIF(pi.phone, ''), cp.phone, '') AS phone
+       FROM nari_identity.provisioned_identities pi
+       LEFT JOIN nari_catalog.branches b ON b.id = pi.branch_id
+       LEFT JOIN nari_identity.customer_profiles cp ON cp.user_id = pi.user_id
+       WHERE ${enrichedConditions.join(" AND ")}
+       ORDER BY pi.updated_at DESC, pi.user_id ASC`,
+      values,
+    );
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    result = await database.query(
+      `SELECT pi.user_id, pi.role, pi.active, pi.full_name, pi.branch_id, pi.updated_at,
+              b.name AS branch_name,
+              COALESCE(cp.email, '') AS email,
+              COALESCE(cp.phone, '') AS phone
+       FROM nari_identity.provisioned_identities pi
+       LEFT JOIN nari_catalog.branches b ON b.id = pi.branch_id
+       LEFT JOIN nari_identity.customer_profiles cp ON cp.user_id = pi.user_id
+       WHERE ${baseConditions.join(" AND ")}
+       ORDER BY pi.updated_at DESC, pi.user_id ASC`,
+      values,
+    );
+  }
 
   return result.rows
     .filter((row) => VALID_STAFF_ROLES.has(String(row.role) as StaffRole))
@@ -545,12 +599,16 @@ async function hydrateOrders(
       items: itemsByOrder.get(id) ?? [],
       subtotal: asInt(row.subtotal, 0),
       shippingFee: asInt(row.shipping_fee, 0),
+      discountAmount: asInt(row.discount_amount, 0),
       total: asInt(row.total_amount, 0),
       status,
       statusLabel: ORDER_STATUS_LABELS[status] || status,
       deliveryType: String(row.delivery_type ?? "NariNow 2H"),
       paymentMethod: String(row.payment_method ?? "cod"),
       paymentStatus,
+      paymentReference: typeof row.payment_reference === "string" && row.payment_reference ? row.payment_reference : undefined,
+      shippingCarrier: typeof row.shipping_carrier === "string" && row.shipping_carrier ? row.shipping_carrier : undefined,
+      trackingCode: typeof row.tracking_code === "string" && row.tracking_code ? row.tracking_code : undefined,
       branchId,
       branchName,
       assignedStaffCode: actorId,
@@ -607,19 +665,38 @@ export async function listPostgresAdminOrders(
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const ordersRes = await database.query(
-    `SELECT o.id, o.order_code, o.user_id, o.branch_id, o.recipient_name, o.recipient_phone,
-            o.shipping_address, o.delivery_type, o.payment_method, o.payment_status,
-            o.status, o.subtotal, o.shipping_fee, o.discount_amount, o.total_amount,
-            o.notes, o.version, o.created_at, o.updated_at,
-            b.name AS branch_name
-     FROM nari_orders.orders o
-     LEFT JOIN nari_catalog.branches b ON b.id = o.branch_id
-     ${whereClause}
-     ORDER BY o.created_at DESC
-     LIMIT 200`,
-    values,
-  );
+  let ordersRes;
+  try {
+    ordersRes = await database.query(
+      `SELECT o.id, o.order_code, o.user_id, o.branch_id, o.recipient_name, o.recipient_phone,
+              o.shipping_address, o.delivery_type, o.payment_method, o.payment_status,
+              o.payment_reference, o.shipping_carrier, o.tracking_code,
+              o.status, o.subtotal, o.shipping_fee, o.discount_amount, o.total_amount,
+              o.notes, o.version, o.created_at, o.updated_at,
+              b.name AS branch_name
+       FROM nari_orders.orders o
+       LEFT JOIN nari_catalog.branches b ON b.id = o.branch_id
+       ${whereClause}
+       ORDER BY o.created_at DESC
+       LIMIT 200`,
+      values,
+    );
+  } catch (error) {
+    if (!isUndefinedColumnError(error)) throw error;
+    ordersRes = await database.query(
+      `SELECT o.id, o.order_code, o.user_id, o.branch_id, o.recipient_name, o.recipient_phone,
+              o.shipping_address, o.delivery_type, o.payment_method, o.payment_status,
+              o.status, o.subtotal, o.shipping_fee, o.discount_amount, o.total_amount,
+              o.notes, o.version, o.created_at, o.updated_at,
+              b.name AS branch_name
+       FROM nari_orders.orders o
+       LEFT JOIN nari_catalog.branches b ON b.id = o.branch_id
+       ${whereClause}
+       ORDER BY o.created_at DESC
+       LIMIT 200`,
+      values,
+    );
+  }
 
   return hydrateOrders(database, ordersRes.rows);
 }

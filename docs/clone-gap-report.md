@@ -1,5 +1,15 @@
 # Báo cáo kiểm tra clone Hasaki
 
+## Checkpoint 01/12/2026 (Wave P1.5 + P2 + P3 Hoàn Tất & Deploy Live `5b914e6c` — Khép Kín Toàn Bộ Nghiệp Vụ E-Commerce & Back-Office)
+
+- **Đã đóng toàn bộ khoảng cách nghiệp vụ cốt lõi và mở rộng (`134/134` test PASS, `0` lỗi lint/typecheck, live trên `https://narihome.io.vn` Version `5b914e6c-e8f5-4128-b3af-97975b72eeb5`):**
+  - **Back-Office & Nhân sự (Wave P1.5):** Kích hoạt hoàn chỉnh Cổng Nhân viên `/nhan-vien/{kho,cua-hang,cskh}`, Staff CRUD an toàn qua `SECURITY DEFINER` RPC (giữ nguyên `provisioned_identities` read-only với runtime role), Branch CRUD, Xác nhận thanh toán thủ công, Tạo đơn POS, In phiếu giao hàng, Điều chuyển tồn kho liên chi nhánh ACID, chỉnh `reorder_point`, và Khóa/Mở khóa khách hàng.
+  - **Chuyển đổi & Giữ chân (Wave P2):** Voucher/Coupon ACID & Flash Sale PostgreSQL nối suốt Checkout/Quote/Orders/Admin; Tự động tích/thu hồi điểm thưởng `Nari Rewards` qua `loyalty_ledger` append-only + Sổ địa chỉ 3 cấp + Wishlist DB; Đánh giá chính chủ Verified Purchase & Q&A tự cập nhật `observed_rating`; Google OAuth & Email Transactional fail-closed adapter.
+  - **Vận hành Chuyên sâu (Wave P3):** Bảo hành & Đổi trả RMA (`/bao-hanh`, `/api/warranty`, Admin RMA Queue), Báo cáo doanh thu & vận hành live (`/api/analytics`), và Nhập sản phẩm CSV hàng loạt (`/quan-tri/san-pham`).
+- **Hạng mục kích hoạt hạ tầng (Owner Action — ngoài phạm vi runtime credentials):**
+  - Thực thi 4 migration additive `db/migrations/202612010001..202612010004.sql` bằng quyền schema-owner trên Supabase SQL Editor (hoặc `DATABASE_URL` + `npm run db:push -- --apply --wave4-commerce`) để chuyển `wave4Applied: true`.
+  - Tùy chọn cấu hình ngoài: bật Google Provider trên Supabase Auth, nạp secret Email (`NARI_EMAIL_PROVIDER`/`NARI_EMAIL_API_KEY`) và `NARI_PAYMENT_WEBHOOK_SECRET` trên Cloudflare Workers.
+
 ## Checkpoint 30/11/2026 (Wave P1 Live `e2862ce6` — Khép Kín Storefront Discovery, Customer Portal UX & Admin ERP RBAC)
 
 - **Đã đóng & nghiệm thu live trên `https://narihome.io.vn` (Version `e2862ce6-887e-4433-8b2c-a113e9abf3b5`):**
