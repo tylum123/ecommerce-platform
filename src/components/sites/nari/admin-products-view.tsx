@@ -329,6 +329,13 @@ const ADMIN_PRODUCTS_NAV_GROUPS: BackofficeNavGroup[] = [
         icon: "products",
         active: true,
       },
+      { id: "vouchers", label: "Khuyến mãi & Voucher", href: "/quan-tri?tab=vouchers", icon: "mcp" },
+      {
+        id: "analytics_rma",
+        label: "Báo cáo & Bảo hành RMA",
+        href: "/quan-tri?tab=analytics_rma",
+        icon: "support",
+      },
     ],
   },
   {
@@ -341,7 +348,7 @@ const ADMIN_PRODUCTS_NAV_GROUPS: BackofficeNavGroup[] = [
   {
     title: "Hệ thống",
     items: [
-      { id: "mcp", label: "SEO & MCP", href: "/quan-tri?tab=mcp", icon: "mcp" },
+      { id: "mcp", label: "SEO & AI Hub", href: "/quan-tri?tab=mcp", icon: "mcp" },
       { id: "staff-portal", label: "Cổng nhân viên", href: "/nhan-vien", icon: "store" },
     ],
   },
