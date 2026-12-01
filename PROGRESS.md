@@ -1,5 +1,11 @@
 # Tiến độ dự án E-Commerce Platform (Nari Home) & Quản Trị Doanh Nghiệp
 
+## Checkpoint 01/12/2026 (Wave P4 Hoàn Tất & Deploy Live `f3632111` lên `https://narihome.io.vn`)
+
+- **Wave P4A (6 tính năng lõi khép kín, không cần migration mới):** Biến thể sản phẩm `product_variants` end-to-end (Admin Products + PDP + Mini Cart Drawer + Cart + Checkout + Quote + ACID Orders tổng hợp giữ kho đa biến thể), Đồng bộ giỏ hàng đa thiết bị (`/api/customer/cart` + `customer_carts` hỗ trợ khóa `slug::variantSku`), Đổi điểm thưởng Nari Rewards ACID (`POST /api/customer/loyalty` sinh voucher riêng dùng 1 lần, giữ nguyên hạng), Hàng đợi kiểm duyệt Đánh giá & Hỏi đáp (`/api/admin/reviews` + `admin-reviews-panel.tsx` gắn vào `/quan-tri` & `/nhan-vien/cskh`), Email tự động đủ 7 sự kiện vòng đời đơn/RMA chuẩn màu `#3d2e24`, và Bestsellers xếp hạng từ lượt bán PostgreSQL thật (`postgres-bestsellers-service.ts`).
+- **Wave P4B (Hardening & Dọn nợ kỹ thuật):** Bổ sung `not-found.tsx`, `error.tsx`, `global-error.tsx` chuẩn Luxury Silk; gắn 5 HTTP Security Headers toàn cục trong `next.config.ts`; thêm script `npm test` trong `package.json`; xóa CSS/mapping Clinic chết.
+- **Kiểm chứng & Deploy Live:** `npm test` (**138 pass, 0 fail, 0 skipped**), `verify-staff-workspaces.mjs` (**15/15 PASS**), `typecheck` (`0` lỗi), `lint` (`0` lỗi, `0` cảnh báo), `cf:build` + `wrangler deploy` **PASS** (`Version ID: f3632111-da7d-40d9-a902-2e258851a06f`, `58` assets uploaded), và `11/11` live HTTPS probes trên `https://narihome.io.vn` đạt chuẩn (đủ 5 Security Headers, `/api/bestsellers` trả `source: "postgres"`, `/api/customer/cart` & `/api/admin/reviews` fail-closed `401`, trang `404` Luxury Silk).
+
 ## Checkpoint 01/12/2026 (Hoàn Tất Wave P1.5 + P2 + P3 & Deploy Live `5b914e6c` lên `https://narihome.io.vn`)
 
 - **Wave P1.5 (Back-Office Admin & Cổng Nhân Viên Live):** Migration `202612010001_backoffice_staff_branches.sql`, `postgres-backoffice-service.ts`, Staff CRUD an toàn qua `SECURITY DEFINER` RPC `nari_identity.admin_manage_staff` + `staff_audit_logs`, Branch CRUD (`/api/admin/branches`), Cổng Nhân viên live `/nhan-vien/{kho,cua-hang,cskh}` (`staff-workspace-console.tsx`), Xác nhận thu tiền thủ công VietQR/COD, Tạo đơn hộ POS, In phiếu giao hàng, Điều chuyển kho liên chi nhánh ACID, chỉnh `reorder_point` và Khóa/Mở khóa khách hàng.

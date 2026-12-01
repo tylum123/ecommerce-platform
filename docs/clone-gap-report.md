@@ -1,5 +1,13 @@
 # Báo cáo kiểm tra clone Hasaki
 
+## Checkpoint 01/12/2026 (Wave P4 Live `f3632111` — Đóng Khoảng Cách Biến Thể, Cart Sync, Đổi Điểm, Kiểm Duyệt Phản Hồi, Bestsellers & Hardening)
+
+- **Đã đóng & nghiệm thu live trên `https://narihome.io.vn` (Version `f3632111-da7d-40d9-a902-2e258851a06f`, `138/138` test PASS, `0` lỗi lint/typecheck, `11/11` live HTTPS probes PASS):**
+  - **Sản phẩm & Chuyển đổi:** Nối hoàn chỉnh `nari_catalog.product_variants` (Admin Products + PDP + Cart + Mini Cart Drawer + Quote + ACID Orders), đồng bộ giỏ hàng đa thiết bị (`/api/customer/cart` bảo toàn đa biến thể qua `slug::variantSku`), đổi điểm thưởng `Nari Rewards` lấy voucher riêng ACID (`POST /api/customer/loyalty`), và xếp hạng bán chạy thực tế từ `nari_orders.order_items` (`source: "postgres"`).
+  - **Vận hành & CSKH:** Thêm hàng đợi kiểm duyệt & phản hồi Đánh giá/Hỏi đáp (`/api/admin/reviews`, `admin-reviews-panel.tsx` trên `/quan-tri` & `/nhan-vien/cskh`), nối đủ 7 sự kiện Email tự động (Đơn hàng + RMA) với giao diện Luxury Silk `#3d2e24`.
+  - **Production Hardening:** Thêm `not-found.tsx`, `error.tsx`, `global-error.tsx`; cấu hình 5 Security Headers trong `next.config.ts` (đã xác minh live trên `https://narihome.io.vn`); thêm `npm test` và dọn CSS/mapping Clinic chết.
+- **Tùy chọn mở rộng đối tác ngoài (nếu triển khai thương mại quy mô lớn):** Tích hợp đối soát tự động SePay/Casso hoặc cổng VNPAY/MoMo, tích hợp vận chuyển GHN/GHTK, và nạp secret Google OAuth / Resend / Webhook trên Cloudflare Workers.
+
 ## Checkpoint 01/12/2026 (Wave P1.5 + P2 + P3 Hoàn Tất & Deploy Live `5b914e6c` — Khép Kín Toàn Bộ Nghiệp Vụ E-Commerce & Back-Office)
 
 - **Đã đóng toàn bộ khoảng cách nghiệp vụ cốt lõi và mở rộng (`134/134` test PASS, `0` lỗi lint/typecheck, live trên `https://narihome.io.vn` Version `5b914e6c-e8f5-4128-b3af-97975b72eeb5`):**
