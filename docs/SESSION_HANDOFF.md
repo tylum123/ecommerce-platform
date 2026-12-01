@@ -16,11 +16,10 @@
   - Thêm 5 bộ test PGlite ACID/RLS mới (`wave-p15-backoffice`, `wave-p2a-vouchers`, `wave-p2b-loyalty`, `wave-p2c-p3-services`, `wave-full-e2e-integration`); `node --test test/*.mjs test/*.cjs`: **`134` passed, `0` failed, `0` skipped**.
   - `node scripts/verify-staff-workspaces.mjs`: **15/15 PASS**; `npm run typecheck`: **PASS (`0` errors)**; `npm run lint`: **PASS (`0` errors, `0` warnings)**; `npm run cf:build`: **PASS (`23/23` static pages + toàn bộ API mới)**.
   - `npx wrangler deploy`: **PASS**, Version ID **`5b914e6c-e8f5-4128-b3af-97975b72eeb5`**, `47` static assets uploaded, live trên `https://narihome.io.vn`.
-  - `npm run db:verify`: **PASS** (`ok: true`, `wave3Applied: true`, `wave4Applied: false`, `runtimePolicies: 38`, `deniedWrites: true`).
+  - `npm run db:verify`: **PASS** (`ok: true`, `wave3Applied: true`, **`wave4Applied: true`**, `currentUser: "nari_catalog_app"`, `verifiedTls: true`, `rls: true`, **`runtimePolicies: 80`**, `deniedWrites: true`) — đã thực thi thành công cả 4 migration `202612010001..202612010004.sql` trực tiếp trên Supabase Production (`ywrzguhuzekkusoupehf`).
   - Live HTTPS Probes (`18/18` đạt chuẩn): `/`, `/api/health`, `/api/products`, `/api/deals`, `/api/vouchers`, `/api/stores`, `/thanh-toan`, `/bao-hanh`, `/dang-nhap` → `200`; `/api/admin/{branches,vouchers}`, `/api/analytics`, `/api/warranty`, `/api/customer/{addresses,wishlist,loyalty}` → `401`.
-- **Bước Chủ Dự Án Chạy Để Kích Hoạt Toàn Bộ Bảng Mới Trên Supabase Cloud:**
-  - Chạy tuần tự 4 file SQL additive (idempotent) `db/migrations/202612010001..202612010004.sql` trên Supabase SQL Editor (hoặc đặt `DATABASE_URL` quyền owner và chạy `npm run db:push -- --apply --wave4-commerce`), sau đó chạy `npm run db:verify` để xác nhận `wave4Applied: true`. (Mọi tuyến live hiện tại đều có bảo vệ graceful `42P01`/`42703` nên không bị lỗi trước khi áp SQL.)
-  - Tùy chọn: bật Google OAuth trong Supabase Auth Providers, nạp `NARI_EMAIL_PROVIDER`/`NARI_EMAIL_API_KEY`/`NARI_EMAIL_FROM` (Resend/Brevo) và `NARI_PAYMENT_WEBHOOK_SECRET` qua `wrangler secret put` khi sẵn sàng go-live.
+- **Tùy chọn cấu hình dịch vụ bên thứ 3 (khi sẵn sàng go-live):**
+  - Bật Google OAuth trong Supabase Auth Providers, nạp `NARI_EMAIL_PROVIDER`/`NARI_EMAIL_API_KEY`/`NARI_EMAIL_FROM` (Resend/Brevo) và `NARI_PAYMENT_WEBHOOK_SECRET` qua `wrangler secret put`.
 
 ## Checkpoint 30/11/2026 (Wave P1 Hoàn Tất & Deploy Live `e2862ce6` lên `https://narihome.io.vn`)
 
