@@ -1,6 +1,6 @@
 ---
 name: agency-software-architect
-description: Expert software architect specializing in system design, domain-driven design, architectural patterns, and technical decision-making for scalable, maintainable systems.
+description: "Use when designing new system architecture, domain boundaries, database/service decomposition, ADRs, or evaluating major structural trade-offs and cross-module refactors. Do not load for small bug fixes or localized UI tweaks."
 risk: low
 source: community
 date_added: '2026-03-14'

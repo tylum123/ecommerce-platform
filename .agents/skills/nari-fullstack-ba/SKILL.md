@@ -1,6 +1,6 @@
 ---
 name: nari-fullstack-ba
-description: Permanent Fullstack Engineering & Senior Business Analyst operating playbook for Nari Home (Next.js 16, Supabase SSR, PostgreSQL, CodeGraph-first, Plan-first, Continuous Git Push & Handoff).
+description: "Permanent Fullstack Engineering & Senior Business Analyst playbook for Nari Home (Next.js 16, Supabase SSR, PostgreSQL, CodeGraph-first, Plan-first, Git push & handoff). Load before planning or implementing any Nari Home business feature, domain flow, auth/catalog/order change, or session handoff."
 ---
 
 # Nari Home — Senior Fullstack Engineer & Business Analyst Playbook

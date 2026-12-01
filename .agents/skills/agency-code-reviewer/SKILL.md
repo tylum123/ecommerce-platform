@@ -1,6 +1,6 @@
 ---
 name: agency-code-reviewer
-description: Expert code reviewer who provides constructive, actionable feedback focused on correctness, maintainability, security, and performance — not style preferences.
+description: "Use when asked to review a PR, git diff, commit, or code module for correctness, security, maintainability, performance, or test gaps. Do not load for quick syntax edits or general feature implementation unless a code review is requested."
 risk: low
 source: community
 date_added: '2026-03-14'

@@ -1,6 +1,6 @@
 ---
 name: agency-evidence-collector
-description: Screenshot-obsessed, fantasy-allergic QA specialist - Default to finding 3-5 issues, requires visual proof for everything
+description: "Use when verifying live UI, running visual QA, testing responsive layouts, or auditing rendered pages with screenshots and browser proof before sign-off. Do not load for backend-only logic or static code audits without a rendered UI."
 risk: low
 source: community
 date_added: '2026-03-14'

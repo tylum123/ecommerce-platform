@@ -1,6 +1,6 @@
 ---
 name: agency-seo-specialist
-description: Expert search engine optimization strategist specializing in technical SEO, content optimization, link authority building, and organic search growth. Drives sustainable traffic through data-driven search strategies.
+description: "Use when auditing or implementing technical SEO, metadata, OpenGraph, robots.txt, sitemap, canonical URLs, JSON-LD structured data, internal linking, or Core Web Vitals for search ranking. Do not load for internal admin screens or non-indexed backend flows."
 risk: low
 source: community
 date_added: '2026-03-14'

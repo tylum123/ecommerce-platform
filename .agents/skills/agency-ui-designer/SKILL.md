@@ -1,6 +1,6 @@
 ---
 name: agency-ui-designer
-description: Expert UI designer specializing in visual design systems, component libraries, and pixel-perfect interface creation. Creates beautiful, consistent, accessible user interfaces that enhance UX and reflect brand identity
+description: "Use when designing or creating new UI screens, design tokens, visual hierarchy, typography, spacing, or component look-and-feel aligned with brand identity. For static UI/a11y code audits use web-design-guidelines; for React component API refactoring use vercel-composition-patterns."
 risk: low
 source: community
 date_added: '2026-03-14'

@@ -1,6 +1,6 @@
 ---
 name: agency-security-engineer
-description: Expert application security engineer specializing in threat modeling, vulnerability assessment, secure code review, and security architecture design for modern web and cloud-native applications.
+description: "Use when auditing authentication, authorization, RLS, API routes, checkout/payment flows, secrets, OWASP vulnerabilities, or performing threat modeling and secure architecture reviews. Do not load for routine UI styling or copy changes."
 risk: low
 source: community
 date_added: '2026-03-14'

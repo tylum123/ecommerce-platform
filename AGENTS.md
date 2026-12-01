@@ -88,3 +88,23 @@ scripts/            # Asset download scripts
 - Follow `docs/ENGINEERING_RULES.md` for architecture, data ownership, authentication, delivery priorities, and acceptance gates. These are target requirements, not claims that the current implementation already satisfies them.
 - Edit `.agents/skills/clone-website/` for cloning-workflow changes and `.agents/skills/nari-fullstack-ba/` for Fullstack/BA delivery practices. They are canonical skills used across agents.
 - Keep `.claude/commands/clone-website.md` as a thin Claude Code bridge to the canonical skill; do not duplicate the workflow there.
+
+## Skill Routing
+Before starting any non-trivial task, match the request against the table below and read the corresponding `SKILL.md` file(s) first. Combine multiple skills when a task spans domains; do not load unrelated skills.
+
+| Task / Trigger | Required Skill (`name`) | Notes / Boundary |
+| :--- | :--- | :--- |
+| Multi-step autonomous execution, parallel subagents, token/model cost optimization | `autonomous-orchestrator` | Combine with domain skills; skip for 1-file edits |
+| Feature planning, BA rules, domain flows (auth, catalog, cart, order), handoff | `nari-fullstack-ba` | Default playbook for Nari Home delivery |
+| SQL, schema, migrations, RLS policies, indexes, triggers, slow DB queries | `supabase-postgres-best-practices` | Load before writing or editing any Postgres SQL |
+| Writing/refactoring React & Next.js pages, RSC/Client boundaries, data fetching, performance | `vercel-react-best-practices` | Performance & Next.js/React patterns |
+| Reusable component APIs, compound components, replacing boolean prop sprawl | `vercel-composition-patterns` | Component architecture (not visual styling) |
+| Designing new UI screens, tokens, visual hierarchy, typography, brand look-and-feel | `agency-ui-designer` | Creation/design (not static code audit) |
+| Static UI/UX & accessibility compliance review of existing code | `web-design-guidelines` | Static audit (`.agents/skills/vercel-web-design-guidelines/SKILL.md`) |
+| Visual QA, responsive layout check, screenshot proof on rendered app | `agency-evidence-collector` | Live browser verification before sign-off |
+| Auth/RBAC/RLS audit, API/checkout security, OWASP review, threat modeling | `agency-security-engineer` | Security & vulnerability assessment |
+| Code review of a PR, git diff, commit, or module | `agency-code-reviewer` | Correctness, maintainability, test gaps |
+| System design, domain boundaries, ADRs, major cross-module refactors | `agency-software-architect` | High-level structure & trade-offs |
+| Technical SEO, metadata, OG tags, sitemap/robots, JSON-LD, search CWV | `agency-seo-specialist` | Public storefront SEO only |
+| Cloudflare Workers / `vinext` setup, bindings, runtime config, deploy | `nextjs-on-cloudflare`, `workers-best-practices` | Located in `cloudflare-nextjs/` & `cloudflare-workers-best-practices/` |
+| Cloning or reverse-engineering an external webpage into local code | `clone-website` | Pixel-perfect page emulation workflow |
