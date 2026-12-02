@@ -60,6 +60,8 @@ test("Wave P8: AdminErpView cache, toast z-[60], negative stock input, keep-aliv
   assert.match(erpSrc, /Promise\.allSettled/, "AdminErpView should use Promise.allSettled so one failing endpoint does not wipe all data");
   assert.match(erpSrc, /z-\[60\]/, "AdminErpView toast must sit above z-50 modals");
   assert.match(erpSrc, /mountedSubTabs/, "AdminErpView should keep visited sub-panels mounted across tab switches");
+  assert.match(erpSrc, /onSelect:\s*\(\)\s*=>\s*selectTab\("products"\)/, "AdminErpView sidebar should switch to products tab client-side without full route reload");
+  assert.match(erpSrc, /<AdminProductsView\s+embedded/, "AdminErpView should embed AdminProductsView in keep-alive mode");
   assert.match(erpSrc, /title="Khuyến mãi & Voucher"/, "Vouchers tab should render consistent PortalPageHeader");
   assert.match(erpSrc, /title="Báo cáo & Bảo hành RMA"/, "Analytics/RMA tab should render consistent PortalPageHeader");
   assert.match(erpSrc, /title="Đánh giá & Hỏi đáp"/, "Reviews tab should render consistent PortalPageHeader");

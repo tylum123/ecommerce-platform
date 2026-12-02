@@ -96,6 +96,7 @@ interface CatalogResponse {
 export interface AdminProductsViewProps {
   initialUser?: AuthSessionUser;
   initialCatalog?: Partial<CatalogResponse>;
+  embedded?: boolean;
 }
 
 const CATALOG_ADMIN_CACHE_TTL_MS = 45_000;
@@ -109,6 +110,10 @@ interface CatalogAdminCacheSnapshot {
 }
 
 let catalogAdminCache: CatalogAdminCacheSnapshot | null = null;
+
+export function clearCatalogAdminCache(): void {
+  catalogAdminCache = null;
+}
 
 function hasValidBanners(
   value: unknown,
@@ -488,6 +493,7 @@ async function requestCatalog(url: string, init?: RequestInit): Promise<CatalogR
 export function AdminProductsView({
   initialUser,
   initialCatalog,
+  embedded = false,
 }: AdminProductsViewProps = {}) {
   const router = useRouter();
   const hasCompleteInitialCatalog =
@@ -1306,55 +1312,40 @@ export function AdminProductsView({
     initialUser?.branchName ||
     (initialUser || sessionCapabilities.authenticated ? "Toàn hệ thống Nari Home" : undefined);
 
-  return (
-    <BackofficeShell
-      sectionLabel="Quản trị ERP"
-      userLabel={userLabel}
-      roleLabel={roleLabel}
-      branchLabel={branchLabel}
-      navGroups={ADMIN_PRODUCTS_NAV_GROUPS}
-      topbarActions={
-        <>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              void loadProducts({ syncBanners: true, background: true });
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0] disabled:opacity-50"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", (initialLoading || refreshing) && "animate-spin")} />
-            <span>{initialLoading || refreshing ? "Đang tải…" : "Đồng bộ"}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={openCreateDrawer}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3.5 py-1.5 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Thêm sản phẩm</span>
-          </button>
-          <button
-            type="button"
-            disabled={loggingOut}
-            onClick={() => {
-              void handleLogout();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{loggingOut ? "Đang thoát…" : "Đăng xuất"}</span>
-          </button>
-        </>
-      }
-    >
+  const content = (
+    <>
       <PortalPageHeader
         title="Quản lý Sản phẩm & Banner"
         badge={
           <StatusBadge tone="accent">
             {products.length} sản phẩm · {brands.length} thương hiệu
           </StatusBadge>
+        }
+        actions={
+          embedded ? (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  void loadProducts({ syncBanners: true, background: true });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0] disabled:opacity-50"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", (initialLoading || refreshing) && "animate-spin")} />
+                <span>{initialLoading || refreshing ? "Đang tải…" : "Đồng bộ"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={openCreateDrawer}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3.5 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Thêm sản phẩm</span>
+              </button>
+            </>
+          ) : undefined
         }
       />
 
@@ -2657,6 +2648,57 @@ export function AdminProductsView({
           </aside>
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <BackofficeShell
+      sectionLabel="Quản trị ERP"
+      userLabel={userLabel}
+      roleLabel={roleLabel}
+      branchLabel={branchLabel}
+      navGroups={ADMIN_PRODUCTS_NAV_GROUPS}
+      topbarActions={
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              void loadProducts({ syncBanners: true, background: true });
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0] disabled:opacity-50"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", (initialLoading || refreshing) && "animate-spin")} />
+            <span>{initialLoading || refreshing ? "Đang tải…" : "Đồng bộ"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={openCreateDrawer}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3.5 py-1.5 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Thêm sản phẩm</span>
+          </button>
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={() => {
+              void handleLogout();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{loggingOut ? "Đang thoát…" : "Đăng xuất"}</span>
+          </button>
+        </>
+      }
+    >
+      {content}
     </BackofficeShell>
   );
 }

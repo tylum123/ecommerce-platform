@@ -2,8 +2,8 @@
 
 ## Checkpoint 02/12/2026 (Wave P8 Live `26cd1c81` — Đại Tu Quản Lý Sản Phẩm & Banner, Quản Trị ERP & Cổng Nhân Viên)
 
-- **Đã đóng & nghiệm thu thực tế bằng Playwright trên `https://narihome.io.vn` (Version `26cd1c81-1aed-47a3-a869-aa0ff71ab7a6`, `165/165` test PASS, `0` lỗi lint/typecheck):**
-  - **Quản lý Sản phẩm & Banner:** Khắc phục toàn bộ lỗi visual & nghiệp vụ trên `/quan-tri/san-pham` và tab Banner (thêm preview ảnh banner trực tiếp `2000×760`, sửa input in đậm/lệch hàng ngang, giữ bản nháp khi chuyển tab, sửa lỗi submit ngầm trên tab `hidden`, chặn biến thể trống giá lưu `0 ₫`, sửa mẫu CSV, đồng bộ sidebar/thẻ tài khoản/Đăng xuất & nạp SSR).
+- **Đã đóng & nghiệm thu thực tế bằng Playwright trên `https://narihome.io.vn` (Version `77d84cd6-f426-4230-8251-e2d88156d8ae`, `165/165` test PASS, `0` lỗi lint/typecheck):**
+  - **Quản lý Sản phẩm & Banner (chuyển tab 0ms ngay trong `/quan-tri?tab=products`):** Nhúng trực tiếp `AdminProductsView` chế độ `embedded` + keep-alive ngay trong `/quan-tri` (vẫn giữ `/quan-tri/san-pham` cho truy cập trực tiếp), chấm dứt nạp lại trang/skeleton mỗi lần bấm qua lại; khắc phục toàn bộ lỗi visual & nghiệp vụ trên Sản phẩm & Banner (thêm preview ảnh banner trực tiếp `2000×760`, sửa input in đậm/lệch hàng ngang, giữ bản nháp khi chuyển tab, sửa lỗi submit ngầm trên tab `hidden`, chặn biến thể trống giá lưu `0 ₫`, sửa mẫu CSV, đồng bộ sidebar/thẻ tài khoản/Đăng xuất & nạp SSR).
   - **Quản trị ERP & Cổng Nhân Viên:** Chấm dứt giật khung skeleton (`AdminErpSkeleton` chuẩn `BackofficeShell`), loại bỏ nháy `0 đơn hàng` và re-fetch lặp ở 3 tab con (Voucher/RMA/Đánh giá đều có `<h1>` đồng nhất & keep-alive **`0` API thừa**), sửa treo lọc RMA 2 lần, thêm bộ chọn sản phẩm thật cho Flash Sale, hiện lỗi trong modal (`z-[60]` / `modalError`), cho phép gõ số âm tồn kho, và cô lập state + bổ sung đường về `/quan-tri` trên `/nhan-vien/*` (**`0` lỗi HTTP**, **`0` lỗi console**).
 
 ## Checkpoint 02/12/2026 (Wave P7 Live `7a4ac99b` — Tối Ưu UX Chuyển Trang SPA Không Nháy Tài Khoản, Giỏ Hàng, Khu Vực, Portal & PDP/Checkout)

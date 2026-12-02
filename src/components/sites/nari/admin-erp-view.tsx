@@ -67,6 +67,10 @@ import { printPackingSlip } from "@/components/sites/nari/staff-workspace-consol
 import { AdminVouchersPanel } from "@/components/sites/nari/admin-vouchers-panel";
 import { AdminAnalyticsRmaPanel } from "@/components/sites/nari/admin-analytics-rma-panel";
 import { AdminReviewsPanel } from "@/components/sites/nari/admin-reviews-panel";
+import {
+  AdminProductsView,
+  clearCatalogAdminCache,
+} from "@/components/sites/nari/admin-products-view";
 import { AdminTableSkeleton, SkeletonBlock } from "@/components/sites/nari/ui-skeletons";
 import { cn } from "@/lib/utils";
 
@@ -76,12 +80,13 @@ type ErpTab =
   | "staff"
   | "orders"
   | "inventory"
+  | "products"
   | "vouchers"
   | "analytics_rma"
   | "reviews"
   | "mcp_seo";
 
-type KeepAliveSubTab = "vouchers" | "analytics_rma" | "reviews";
+type KeepAliveSubTab = "products" | "vouchers" | "analytics_rma" | "reviews";
 
 const ADMIN_ERP_CACHE_TTL_MS = 45_000;
 
@@ -115,6 +120,10 @@ function resolveErpTab(param?: string | null): ErpTab {
       return "orders";
     case "inventory":
       return "inventory";
+    case "products":
+    case "catalog":
+    case "banners":
+      return "products";
     case "users":
       return "users";
     case "staff":
@@ -283,7 +292,12 @@ export function AdminErpView({
   const [mountedSubTabs, setMountedSubTabs] = useState<Partial<Record<KeepAliveSubTab, boolean>>>(
     () => {
       const initial = resolveInitialTab(initialTab);
-      if (initial === "vouchers" || initial === "analytics_rma" || initial === "reviews") {
+      if (
+        initial === "products" ||
+        initial === "vouchers" ||
+        initial === "analytics_rma" ||
+        initial === "reviews"
+      ) {
         return { [initial]: true };
       }
       return {};
@@ -335,6 +349,8 @@ export function AdminErpView({
           return canReadOrders;
         case "inventory":
           return canReadInventory;
+        case "products":
+          return isAdmin;
         case "users":
           return canReadUsers;
         case "staff":
@@ -473,7 +489,12 @@ export function AdminErpView({
   }, []);
 
   const markSubTabMounted = useCallback((tab: ErpTab) => {
-    if (tab === "vouchers" || tab === "analytics_rma" || tab === "reviews") {
+    if (
+      tab === "products" ||
+      tab === "vouchers" ||
+      tab === "analytics_rma" ||
+      tab === "reviews"
+    ) {
       setMountedSubTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
     }
   }, []);
@@ -520,6 +541,7 @@ export function AdminErpView({
 
   const handleLogoutAdmin = async () => {
     adminErpCache.clear();
+    clearCatalogAdminCache();
     try {
       await logoutProviderSession();
     } catch {
@@ -1436,7 +1458,8 @@ export function AdminErpView({
         id: "products",
         label: "Quản lý sản phẩm & Banner",
         icon: "products",
-        href: "/quan-tri/san-pham",
+        active: effectiveTab === "products",
+        onSelect: () => selectTab("products"),
       });
     }
     if (canReadOrders || canManagePromotions) {
@@ -3159,6 +3182,15 @@ export function AdminErpView({
               </table>
             </div>
           </SectionCard>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB: QUẢN LÝ SẢN PHẨM & BANNER (KEEP-ALIVE ONCE VISITED)            */}
+      {/* =================================================================== */}
+      {(mountedSubTabs.products || effectiveTab === "products") && isAdmin && (
+        <div className={effectiveTab === "products" ? "" : "hidden"}>
+          <AdminProductsView embedded initialUser={authSession ?? undefined} />
         </div>
       )}
 
