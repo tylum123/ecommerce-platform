@@ -1,5 +1,12 @@
 # Báo cáo kiểm tra clone Hasaki
 
+## Checkpoint 02/12/2026 (Wave P7 Live `7a4ac99b` — Tối Ưu UX Chuyển Trang SPA Không Nháy Tài Khoản, Giỏ Hàng, Khu Vực, Portal & PDP/Checkout)
+
+- **Đã đóng & nghiệm thu thực tế bằng Playwright SPA trên `https://narihome.io.vn` (Version `7a4ac99b-5081-47f7-96b0-841c3b1a5012`, `161/161` test PASS, `0` lỗi lint/typecheck):**
+  - **Không nháy tài khoản / giỏ hàng / khu vực khi chuyển trang:** Module cache `60s` + `useSyncExternalStore` cho `/api/session`, giỏ hàng và địa điểm giao hàng trên Header/Login/AccountDialog/Campaign; đổi nhãn kỹ thuật `"Màn hình được cấp quyền"` sang nhãn thân thiện (`Xin chào / <tên>` hoặc `Tài khoản nội bộ / Quản trị & Hồ sơ ⌄`).
+  - **Chuyển tab Portal & quay lại PDP/Checkout tức thì:** Cache cấp module cho 5 tab `/khach-hang/*` (tự xóa khi logout/`401`), tồn kho chi nhánh & đánh giá PDP (`45s`), voucher & sổ địa chỉ Checkout (`60s`), đồng thời chặn gọi `/api/customer/addresses` ở `/thanh-toan` khi là khách vãng lai (0 lỗi `401`).
+  - **Bằng chứng live trên `https://narihome.io.vn`:** Qua 7 lượt chuyển trang SPA đã đăng nhập, `MutationObserver` ghi nhận **`0` lần nháy `"Đăng nhập / Đăng ký"`**, **`0` console errors / hydration warnings**, **`0` lỗi HTTP `4xx/5xx`**, và **`0` lượt fetch thừa** `/api/session`, `/api/ui-config?slug=...`, `/api/vouchers`, `/api/customer/addresses`.
+
 ## Checkpoint 02/12/2026 (Wave P6 Live `ae7de6b1` — Vá Vòng Lặp PDP 503, Geo-Fencing Checkout, OAuth Gate, Sitemap PG, Wishlist Storefront & Mobile Polish)
 
 - **Đã đóng & nghiệm thu thực tế bằng Playwright trên `https://narihome.io.vn` (Version `ae7de6b1-32c6-4d6c-add6-a4a9fa318121`, `156/156` test PASS, `0` lỗi lint/typecheck):**

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -64,6 +64,25 @@ function formatFlashSaleWindow(startsAt?: string, endsAt?: string): string {
   return startLabel || endLabel;
 }
 
+const DEFAULT_LOCATION_LABEL = "Chọn khu vực của bạn";
+
+function subscribeLocation(callback: () => void) {
+  window.addEventListener(LOCATION_CHANGE_EVENT, callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener(LOCATION_CHANGE_EVENT, callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function getClientLocationSnapshot(): string {
+  return formatLocationShort(readLocation());
+}
+
+function getServerLocationSnapshot(): string {
+  return DEFAULT_LOCATION_LABEL;
+}
+
 export function CampaignWowView({
   campaignData,
   products: allCampaignProducts,
@@ -83,21 +102,11 @@ export function CampaignWowView({
   const [sortBy, setSortBy] = useState<"popular" | "bestseller" | "price-asc" | "price-desc" | "discount">("popular");
   const [addedItem, setAddedItem] = useState<string>("");
   const [showLocationDialog, setShowLocationDialog] = useState<boolean>(false);
-  const [userLocation, setUserLocation] = useState<string>("Chọn khu vực của bạn");
-
-  useEffect(() => {
-    const updateLoc = () => {
-      const loc = readLocation();
-      setUserLocation(formatLocationShort(loc));
-    };
-    updateLoc();
-    window.addEventListener(LOCATION_CHANGE_EVENT, updateLoc);
-    window.addEventListener("storage", updateLoc);
-    return () => {
-      window.removeEventListener(LOCATION_CHANGE_EVENT, updateLoc);
-      window.removeEventListener("storage", updateLoc);
-    };
-  }, []);
+  const userLocation = useSyncExternalStore(
+    subscribeLocation,
+    getClientLocationSnapshot,
+    getServerLocationSnapshot,
+  );
 
   // Filter brands list
   const availableBrands = useMemo(() => {
@@ -836,10 +845,6 @@ export function CampaignWowView({
       {showLocationDialog && (
         <LocationDialog
           onClose={() => setShowLocationDialog(false)}
-          onSaved={() => {
-            const loc = readLocation();
-            setUserLocation(formatLocationShort(loc));
-          }}
         />
       )}
       <Footer />

@@ -108,6 +108,28 @@ const STAR_LABELS = [
   "Rất hài lòng",
 ] as const;
 
+const PRODUCT_REVIEWS_CACHE_TTL_MS = 45_000;
+const productReviewsCache = new Map<
+  string,
+  {
+    ratingSummary: ProductRatingSummary;
+    reviews: DisplayReviewItem[];
+    comments: ProductCommentItem[];
+    fetchedAt: number;
+  }
+>();
+
+function readFreshProductReviewsCache(slug: string) {
+  if (!slug) return null;
+  const cached = productReviewsCache.get(slug);
+  if (!cached) return null;
+  if (Date.now() - cached.fetchedAt >= PRODUCT_REVIEWS_CACHE_TTL_MS) {
+    productReviewsCache.delete(slug);
+    return null;
+  }
+  return cached;
+}
+
 function createEmptySummary(): ProductRatingSummary {
   return {
     average: 0,
@@ -365,17 +387,22 @@ export function ProductRichSections({
     return strippedText.length > 420 || lineBreakCount > 6;
   }, [activeTabRawContent]);
 
-  // Live reviews & Q&A state (hydrated from PostgreSQL API on mount)
+  // Live reviews & Q&A state (hydrated from fresh cache or PostgreSQL API on mount)
   const [reviewsList, setReviewsList] = useState<DisplayReviewItem[]>(
-    () => detail.ratingSummary?.reviews || [],
+    () => readFreshProductReviewsCache(slug)?.reviews ?? detail.ratingSummary?.reviews ?? [],
   );
   const [ratingSummaryState, setRatingSummaryState] = useState<ProductRatingSummary>(
-    () => detail.ratingSummary || createEmptySummary(),
+    () =>
+      readFreshProductReviewsCache(slug)?.ratingSummary ??
+      detail.ratingSummary ??
+      createEmptySummary(),
   );
   const [commentsList, setCommentsList] = useState<ProductCommentItem[]>(
-    () => detail.comments || [],
+    () => readFreshProductReviewsCache(slug)?.comments ?? detail.comments ?? [],
   );
-  const [liveSynced, setLiveSynced] = useState(false);
+  const [liveSynced, setLiveSynced] = useState(
+    () => readFreshProductReviewsCache(slug) !== null,
+  );
 
   // Review Form state
   const [showReviewForm, setShowReviewForm] = useState(false);
@@ -393,6 +420,21 @@ export function ProductRichSections({
   const [qaNotice, setQaNotice] = useState<FeedbackNotice>(null);
 
   useEffect(() => {
+    const cached = readFreshProductReviewsCache(slug);
+    if (cached) {
+      let active = true;
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setRatingSummaryState(cached.ratingSummary);
+        setReviewsList(cached.reviews);
+        setCommentsList(cached.comments);
+        setLiveSynced(true);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     let cancelled = false;
     void (async () => {
       try {
@@ -409,21 +451,39 @@ export function ProductRichSections({
           : [];
         const liveSummary = data.ratingSummary;
 
-        if (
+        const shouldUseLiveReviews = Boolean(
           liveSummary &&
-          (isPostgresCatalog || liveSummary.totalCount > 0 || liveReviews.length > 0)
-        ) {
-          setRatingSummaryState({
-            average: liveSummary.average,
-            totalCount: liveSummary.totalCount,
-            stars: liveSummary.stars,
-            reviews: liveReviews,
-          });
+            (isPostgresCatalog || liveSummary.totalCount > 0 || liveReviews.length > 0),
+        );
+        const nextRatingSummary: ProductRatingSummary | null =
+          shouldUseLiveReviews && liveSummary
+            ? {
+                average: liveSummary.average,
+                totalCount: liveSummary.totalCount,
+                stars: liveSummary.stars,
+                reviews: liveReviews,
+              }
+            : isPostgresCatalog
+              ? createEmptySummary()
+              : null;
+
+        if (nextRatingSummary) {
+          setRatingSummaryState(nextRatingSummary);
           setReviewsList(liveReviews);
         }
 
-        if (isPostgresCatalog || liveQuestions.length > 0) {
+        const shouldUseLiveQuestions = isPostgresCatalog || liveQuestions.length > 0;
+        if (shouldUseLiveQuestions) {
           setCommentsList(liveQuestions);
+        }
+
+        if (nextRatingSummary) {
+          productReviewsCache.set(slug, {
+            ratingSummary: nextRatingSummary,
+            reviews: liveReviews,
+            comments: shouldUseLiveQuestions ? liveQuestions : [],
+            fetchedAt: Date.now(),
+          });
         }
 
         setLiveSynced(true);
@@ -499,18 +559,34 @@ export function ProductRichSections({
         return;
       }
 
+      const nextReviews = result.review
+        ? (() => {
+            const mapped = mapLiveReview(result.review);
+            return [mapped, ...reviewsList.filter((item) => item.id !== mapped.id)];
+          })()
+        : reviewsList;
+      const nextRatingSummary: ProductRatingSummary = result.ratingSummary
+        ? {
+            average: result.ratingSummary.average,
+            totalCount: result.ratingSummary.totalCount,
+            stars: result.ratingSummary.stars,
+            reviews: nextReviews,
+          }
+        : ratingSummaryState;
+
       if (result.review) {
-        const mapped = mapLiveReview(result.review);
-        setReviewsList((prev) => [mapped, ...prev.filter((item) => item.id !== mapped.id)]);
+        setReviewsList(nextReviews);
       }
       if (result.ratingSummary) {
-        const summary = result.ratingSummary;
-        setRatingSummaryState((prev) => ({
-          average: summary.average,
-          totalCount: summary.totalCount,
-          stars: summary.stars,
-          reviews: prev.reviews,
-        }));
+        setRatingSummaryState(nextRatingSummary);
+      }
+      if (result.review || result.ratingSummary) {
+        productReviewsCache.set(slug, {
+          ratingSummary: nextRatingSummary,
+          reviews: nextReviews,
+          comments: commentsList,
+          fetchedAt: Date.now(),
+        });
       }
 
       setReviewNotice({
@@ -561,10 +637,17 @@ export function ProductRichSections({
 
       if (result.question) {
         const mappedQuestion = mapLiveQuestion(result.question);
-        setCommentsList((prev) => [
+        const nextComments = [
           mappedQuestion,
-          ...prev.filter((item) => item.id !== mappedQuestion.id),
-        ]);
+          ...commentsList.filter((item) => item.id !== mappedQuestion.id),
+        ];
+        setCommentsList(nextComments);
+        productReviewsCache.set(slug, {
+          ratingSummary: ratingSummaryState,
+          reviews: reviewsList,
+          comments: nextComments,
+          fetchedAt: Date.now(),
+        });
       }
 
       setQaNotice({

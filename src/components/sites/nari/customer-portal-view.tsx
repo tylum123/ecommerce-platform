@@ -1,6 +1,14 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, type FormEvent } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -116,6 +124,246 @@ interface PortalVoucherItem {
   usageLimit: number | null;
   usedCount: number;
   endsAt: string | null;
+}
+
+interface RewardCatalogItem {
+  id: string;
+  title: string;
+  description: string;
+  pointsCost: number;
+  discountAmount: number;
+  minOrderAmount: number;
+  validDays: number;
+}
+
+const DEFAULT_LOCATION_SHORT = "Chọn khu vực của bạn";
+
+const DEFAULT_LOYALTY_SUMMARY: CustomerLoyaltySummary = {
+  tier: "Member",
+  points: 0,
+  nextTier: "Silver",
+  pointsToNextTier: 500,
+  totalSpent: 0,
+  ordersCount: 0,
+};
+
+const DEFAULT_REWARD_CATALOG: RewardCatalogItem[] = [
+  {
+    id: "REWARD_25K",
+    title: "Voucher giảm 25.000₫",
+    description: "Áp dụng cho đơn hàng từ 150.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+    pointsCost: 50,
+    discountAmount: 25_000,
+    minOrderAmount: 150_000,
+    validDays: 90,
+  },
+  {
+    id: "REWARD_50K",
+    title: "Voucher giảm 50.000₫",
+    description: "Áp dụng cho đơn hàng từ 250.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+    pointsCost: 100,
+    discountAmount: 50_000,
+    minOrderAmount: 250_000,
+    validDays: 90,
+  },
+  {
+    id: "REWARD_100K",
+    title: "Voucher giảm 100.000₫",
+    description: "Áp dụng cho đơn hàng từ 450.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
+    pointsCost: 200,
+    discountAmount: 100_000,
+    minOrderAmount: 450_000,
+    validDays: 90,
+  },
+];
+
+const PORTAL_CACHE_TTL_MS = 60_000;
+
+let portalDataCache: {
+  profile: CustomerProfileRecord | null;
+  orders: CustomerPortalOrder[];
+  loyalty: CustomerLoyaltySummary;
+  fetchedAt: number;
+} | null = null;
+
+let addressesTabCache: {
+  items: CustomerAddressItem[];
+  fetchedAt: number;
+} | null = null;
+
+let wishlistTabCache: {
+  items: CustomerWishlistEntry[];
+  metaMap: Record<string, WishlistProductMeta>;
+  fetchedAt: number;
+} | null = null;
+
+let loyaltyTabCache: {
+  ledger: LoyaltyLedgerItem[];
+  vndPerPoint: number;
+  catalog: RewardCatalogItem[];
+  fetchedAt: number;
+} | null = null;
+
+let vouchersTabCache: {
+  items: PortalVoucherItem[];
+  fetchedAt: number;
+} | null = null;
+
+function isCacheFresh(fetchedAt: number): boolean {
+  return Date.now() - fetchedAt < PORTAL_CACHE_TTL_MS;
+}
+
+function getFreshPortalCache() {
+  if (typeof window === "undefined") return null;
+  return portalDataCache && isCacheFresh(portalDataCache.fetchedAt) ? portalDataCache : null;
+}
+
+function getFreshAddressesCache() {
+  if (typeof window === "undefined") return null;
+  return addressesTabCache && isCacheFresh(addressesTabCache.fetchedAt) ? addressesTabCache : null;
+}
+
+function getFreshWishlistCache() {
+  if (typeof window === "undefined") return null;
+  return wishlistTabCache && isCacheFresh(wishlistTabCache.fetchedAt) ? wishlistTabCache : null;
+}
+
+function getFreshLoyaltyCache() {
+  if (typeof window === "undefined") return null;
+  return loyaltyTabCache && isCacheFresh(loyaltyTabCache.fetchedAt) ? loyaltyTabCache : null;
+}
+
+function getFreshVouchersCache() {
+  if (typeof window === "undefined") return null;
+  return vouchersTabCache && isCacheFresh(vouchersTabCache.fetchedAt) ? vouchersTabCache : null;
+}
+
+function writePortalDataCache(entry: {
+  profile: CustomerProfileRecord | null;
+  orders: CustomerPortalOrder[];
+  loyalty: CustomerLoyaltySummary;
+}): void {
+  portalDataCache = { ...entry, fetchedAt: Date.now() };
+}
+
+function patchPortalDataCache(
+  patch: Partial<{
+    profile: CustomerProfileRecord | null;
+    orders: CustomerPortalOrder[];
+    loyalty: CustomerLoyaltySummary;
+  }>,
+  fallback?: {
+    profile: CustomerProfileRecord | null;
+    orders: CustomerPortalOrder[];
+    loyalty: CustomerLoyaltySummary;
+  },
+): void {
+  if (portalDataCache) {
+    portalDataCache = {
+      ...portalDataCache,
+      ...patch,
+      fetchedAt: Date.now(),
+    };
+  } else if (fallback) {
+    portalDataCache = {
+      ...fallback,
+      ...patch,
+      fetchedAt: Date.now(),
+    };
+  }
+}
+
+function writeAddressesTabCache(items: CustomerAddressItem[]): void {
+  addressesTabCache = { items, fetchedAt: Date.now() };
+}
+
+function clearAddressesTabCache(): void {
+  addressesTabCache = null;
+}
+
+function writeWishlistTabCache(
+  items: CustomerWishlistEntry[],
+  metaMap: Record<string, WishlistProductMeta>,
+): void {
+  wishlistTabCache = { items, metaMap: { ...metaMap }, fetchedAt: Date.now() };
+}
+
+function clearWishlistTabCache(): void {
+  wishlistTabCache = null;
+}
+
+function writeLoyaltyTabCache(entry: {
+  ledger: LoyaltyLedgerItem[];
+  vndPerPoint: number;
+  catalog: RewardCatalogItem[];
+}): void {
+  loyaltyTabCache = { ...entry, fetchedAt: Date.now() };
+}
+
+function clearLoyaltyTabCache(): void {
+  loyaltyTabCache = null;
+}
+
+function writeVouchersTabCache(items: PortalVoucherItem[]): void {
+  vouchersTabCache = { items, fetchedAt: Date.now() };
+}
+
+function clearVouchersTabCache(): void {
+  vouchersTabCache = null;
+}
+
+export function clearCustomerPortalCaches(): void {
+  portalDataCache = null;
+  addressesTabCache = null;
+  wishlistTabCache = null;
+  loyaltyTabCache = null;
+  vouchersTabCache = null;
+}
+
+let authCacheListenerBound = false;
+
+function ensureAuthCacheInvalidationListener(): void {
+  if (typeof window === "undefined" || authCacheListenerBound) return;
+  authCacheListenerBound = true;
+  window.addEventListener(AUTH_CHANGE_EVENT, () => {
+    clearCustomerPortalCaches();
+  });
+}
+
+function subscribeCartCount(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("demo-cart-change", callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener("demo-cart-change", callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function getCartCountSnapshot(): number {
+  return readCart().reduce((sum, item) => sum + item.quantity, 0);
+}
+
+function getCartCountServerSnapshot(): number {
+  return 0;
+}
+
+function subscribeUserLocationShort(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(LOCATION_CHANGE_EVENT, callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener(LOCATION_CHANGE_EVENT, callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function getUserLocationShortSnapshot(): string {
+  return formatLocationShort(readLocation());
+}
+
+function getUserLocationShortServerSnapshot(): string {
+  return DEFAULT_LOCATION_SHORT;
 }
 
 const LOCAL_WISHLIST_KEYS = ["nari-wishlist", "nari-favorites"] as const;
@@ -471,27 +719,50 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const activeSection = activeSectionState ?? targetSection;
   const setActiveSection = (s: string) => setActiveSectionState(s);
 
+  const [initialCaches] = useState(() => ({
+    portal: getFreshPortalCache(),
+    addresses: getFreshAddressesCache(),
+    wishlist: getFreshWishlistCache(),
+    loyalty: getFreshLoyaltyCache(),
+    vouchers: getFreshVouchersCache(),
+  }));
+
   const [showLocationModal, setShowLocationModal] = useState(false);
-  const [userLocationShort, setUserLocationShort] = useState("Chọn khu vực của bạn");
-  const [cartCount, setCartCount] = useState(0);
+  const userLocationShort = useSyncExternalStore(
+    subscribeUserLocationShort,
+    getUserLocationShortSnapshot,
+    getUserLocationShortServerSnapshot,
+  );
+  const cartCount = useSyncExternalStore(
+    subscribeCartCount,
+    getCartCountSnapshot,
+    getCartCountServerSnapshot,
+  );
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCaches.portal?.profile);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [loadError, setLoadError] = useState("");
-  const [profile, setProfile] = useState<CustomerProfileRecord | null>(null);
-  const [orders, setOrders] = useState<CustomerPortalOrder[]>([]);
+  const [profile, setProfile] = useState<CustomerProfileRecord | null>(
+    () => initialCaches.portal?.profile ?? null,
+  );
+  const [orders, setOrders] = useState<CustomerPortalOrder[]>(
+    () => initialCaches.portal?.orders ?? [],
+  );
   const [cancellingOrderCode, setCancellingOrderCode] = useState<string | null>(null);
-  const [loyalty, setLoyalty] = useState<CustomerLoyaltySummary>({
-    tier: "Member",
-    points: 0,
-    nextTier: "Silver",
-    pointsToNextTier: 500,
-    totalSpent: 0,
-    ordersCount: 0,
-  });
+  const [loyalty, setLoyalty] = useState<CustomerLoyaltySummary>(
+    () => initialCaches.portal?.loyalty ?? DEFAULT_LOYALTY_SUMMARY,
+  );
 
-  const [fullNameInput, setFullNameInput] = useState("");
-  const [phoneInput, setPhoneInput] = useState("");
-  const [addressInput, setAddressInput] = useState("");
+  const [fullNameInput, setFullNameInput] = useState(
+    () => initialCaches.portal?.profile?.fullName || "",
+  );
+  const [phoneInput, setPhoneInput] = useState(
+    () => initialCaches.portal?.profile?.phone || "",
+  );
+  const [addressInput, setAddressInput] = useState(
+    () => initialCaches.portal?.profile?.defaultAddress || "",
+  );
   const [saving, setSaving] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState("");
   const [saveErrorMsg, setSaveErrorMsg] = useState("");
@@ -509,8 +780,10 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const [passwordErrorMsg, setPasswordErrorMsg] = useState("");
 
   // Tab: so-dia-chi (3-level address book synced with PostgreSQL)
-  const [addresses, setAddresses] = useState<CustomerAddressItem[]>([]);
-  const [addressesLoaded, setAddressesLoaded] = useState(false);
+  const [addresses, setAddresses] = useState<CustomerAddressItem[]>(
+    () => initialCaches.addresses?.items ?? [],
+  );
+  const [addressesLoaded, setAddressesLoaded] = useState(() => Boolean(initialCaches.addresses));
   const [addressesError, setAddressesError] = useState("");
   const [showAddAddressForm, setShowAddAddressForm] = useState(false);
   const [addrLabelInput, setAddrLabelInput] = useState("Nhà riêng");
@@ -525,56 +798,30 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const [addressActionId, setAddressActionId] = useState<string | null>(null);
 
   // Tab: yeu-thich (Wishlist synced with PostgreSQL + merged local favorites)
-  const [wishlistItems, setWishlistItems] = useState<CustomerWishlistEntry[]>([]);
-  const [wishlistLoaded, setWishlistLoaded] = useState(false);
+  const [wishlistItems, setWishlistItems] = useState<CustomerWishlistEntry[]>(
+    () => initialCaches.wishlist?.items ?? [],
+  );
+  const [wishlistLoaded, setWishlistLoaded] = useState(() => Boolean(initialCaches.wishlist));
   const [wishlistError, setWishlistError] = useState("");
-  const [wishlistMetaMap, setWishlistMetaMap] = useState<Record<string, WishlistProductMeta>>({});
+  const [wishlistMetaMap, setWishlistMetaMap] = useState<Record<string, WishlistProductMeta>>(
+    () => initialCaches.wishlist?.metaMap ?? {},
+  );
   const [removingWishlistSlug, setRemovingWishlistSlug] = useState<string | null>(null);
 
   // Tab: diem-thuong (Loyalty ledger & tier summary from /api/customer/loyalty)
-  const [loyaltyLedger, setLoyaltyLedger] = useState<LoyaltyLedgerItem[]>([]);
-  const [loyaltyVndPerPoint, setLoyaltyVndPerPoint] = useState<number>(10_000);
-  const [loyaltyLedgerLoaded, setLoyaltyLedgerLoaded] = useState(false);
+  const [loyaltyLedger, setLoyaltyLedger] = useState<LoyaltyLedgerItem[]>(
+    () => initialCaches.loyalty?.ledger ?? [],
+  );
+  const [loyaltyVndPerPoint, setLoyaltyVndPerPoint] = useState<number>(
+    () => initialCaches.loyalty?.vndPerPoint ?? 10_000,
+  );
+  const [loyaltyLedgerLoaded, setLoyaltyLedgerLoaded] = useState(
+    () => Boolean(initialCaches.loyalty),
+  );
   const [loyaltyLedgerError, setLoyaltyLedgerError] = useState("");
-  const [rewardCatalog, setRewardCatalog] = useState<
-    Array<{
-      id: string;
-      title: string;
-      description: string;
-      pointsCost: number;
-      discountAmount: number;
-      minOrderAmount: number;
-      validDays: number;
-    }>
-  >([
-    {
-      id: "REWARD_25K",
-      title: "Voucher giảm 25.000₫",
-      description: "Áp dụng cho đơn hàng từ 150.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
-      pointsCost: 50,
-      discountAmount: 25_000,
-      minOrderAmount: 150_000,
-      validDays: 90,
-    },
-    {
-      id: "REWARD_50K",
-      title: "Voucher giảm 50.000₫",
-      description: "Áp dụng cho đơn hàng từ 250.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
-      pointsCost: 100,
-      discountAmount: 50_000,
-      minOrderAmount: 250_000,
-      validDays: 90,
-    },
-    {
-      id: "REWARD_100K",
-      title: "Voucher giảm 100.000₫",
-      description: "Áp dụng cho đơn hàng từ 450.000₫ (hiệu lực 90 ngày, dùng 1 lần).",
-      pointsCost: 200,
-      discountAmount: 100_000,
-      minOrderAmount: 450_000,
-      validDays: 90,
-    },
-  ]);
+  const [rewardCatalog, setRewardCatalog] = useState<RewardCatalogItem[]>(
+    () => initialCaches.loyalty?.catalog ?? DEFAULT_REWARD_CATALOG,
+  );
   const [redeemingRewardId, setRedeemingRewardId] = useState<string | null>(null);
   const [redeemError, setRedeemError] = useState("");
   const [redeemedVoucher, setRedeemedVoucher] = useState<{
@@ -586,8 +833,10 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   } | null>(null);
 
   // Tab: uu-dai (Public active vouchers from PostgreSQL /api/vouchers)
-  const [vouchers, setVouchers] = useState<PortalVoucherItem[]>([]);
-  const [vouchersLoaded, setVouchersLoaded] = useState(false);
+  const [vouchers, setVouchers] = useState<PortalVoucherItem[]>(
+    () => initialCaches.vouchers?.items ?? [],
+  );
+  const [vouchersLoaded, setVouchersLoaded] = useState(() => Boolean(initialCaches.vouchers));
   const [vouchersError, setVouchersError] = useState("");
   const [copiedVoucherCode, setCopiedVoucherCode] = useState<string | null>(null);
   const voucherCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -613,61 +862,105 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   const menuLinks = useMemo(() => getCustomerMenuLinks(), []);
   const tierProgress = useMemo(() => getTierProgress(loyalty), [loyalty]);
 
+  const activeSectionRef = useRef(activeSection);
   useEffect(() => {
-    let cancelled = false;
+    activeSectionRef.current = activeSection;
+  }, [activeSection]);
 
-    async function loadPortal() {
-      setLoading(true);
-      setLoadError("");
+  const hasVisibleProfileRef = useRef(Boolean(initialCaches.portal?.profile));
+  useEffect(() => {
+    hasVisibleProfileRef.current = Boolean(profile);
+  }, [profile]);
+
+  const fetchPortalData = useCallback(
+    async (options?: { force?: boolean; silent?: boolean; signal?: AbortSignal }) => {
+      const force = options?.force === true;
+      if (!force && getFreshPortalCache()?.profile) {
+        return;
+      }
+
+      const silent = options?.silent === true || hasVisibleProfileRef.current;
+      if (silent) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+        setLoadError("");
+      }
+
       try {
-        const res = await fetch("/api/customer/portal", { cache: "no-store" });
+        const res = await fetch("/api/customer/portal", {
+          cache: "no-store",
+          signal: options?.signal,
+        });
+        if (options?.signal?.aborted) return;
         if (res.status === 401) {
-          router.push(`/dang-nhap?redirect=/khach-hang/${encodeURIComponent(activeSection)}`);
+          clearCustomerPortalCaches();
+          router.push(
+            `/dang-nhap?redirect=/khach-hang/${encodeURIComponent(activeSectionRef.current)}`,
+          );
           return;
         }
         const data = await res.json();
-        if (cancelled) return;
+        if (options?.signal?.aborted) return;
         if (!res.ok || !data.ok) {
-          setLoadError(data.error || "Không thể tải thông tin tài khoản lúc này.");
+          if (!hasVisibleProfileRef.current) {
+            setLoadError(data.error || "Không thể tải thông tin tài khoản lúc này.");
+          }
           return;
         }
-        setProfile(data.profile);
-        setOrders(Array.isArray(data.orders) ? data.orders : []);
-        if (data.loyalty) setLoyalty(data.loyalty);
-        if (data.profile) {
-          setFullNameInput(data.profile.fullName || "");
-          setPhoneInput(data.profile.phone || "");
-          setAddressInput(data.profile.defaultAddress || "");
+        const nextProfile: CustomerProfileRecord | null = data.profile ?? null;
+        const nextOrders: CustomerPortalOrder[] = Array.isArray(data.orders) ? data.orders : [];
+        const nextLoyalty: CustomerLoyaltySummary = data.loyalty ?? DEFAULT_LOYALTY_SUMMARY;
+
+        writePortalDataCache({
+          profile: nextProfile,
+          orders: nextOrders,
+          loyalty: nextLoyalty,
+        });
+
+        setProfile(nextProfile);
+        setOrders(nextOrders);
+        setLoyalty(nextLoyalty);
+        setLoadError("");
+        if (nextProfile) {
+          setFullNameInput(nextProfile.fullName || "");
+          setPhoneInput(nextProfile.phone || "");
+          setAddressInput(nextProfile.defaultAddress || "");
         }
       } catch {
-        if (!cancelled) {
+        if (!options?.signal?.aborted && !hasVisibleProfileRef.current) {
           setLoadError("Không thể kết nối máy chủ để tải dữ liệu tài khoản.");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!options?.signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    }
-
-    void loadPortal();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSection, router]);
+    },
+    [router],
+  );
 
   useEffect(() => {
-    const syncLocalUi = () => {
-      const loc = readLocation();
-      setUserLocationShort(formatLocationShort(loc));
-      setCartCount(readCart().reduce((sum, item) => sum + item.quantity, 0));
+    ensureAuthCacheInvalidationListener();
+    if (getFreshPortalCache()?.profile) {
+      return;
+    }
+    const controller = new AbortController();
+    void fetchPortalData({
+      silent: hasVisibleProfileRef.current,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [activeSection, fetchPortalData]);
+
+  useEffect(() => {
+    const handleAuthChange = () => {
+      clearCustomerPortalCaches();
     };
-    syncLocalUi();
-    window.addEventListener(LOCATION_CHANGE_EVENT, syncLocalUi);
-    window.addEventListener("demo-cart-change", syncLocalUi);
-    window.addEventListener("storage", syncLocalUi);
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
     return () => {
-      window.removeEventListener(LOCATION_CHANGE_EVENT, syncLocalUi);
-      window.removeEventListener("demo-cart-change", syncLocalUi);
-      window.removeEventListener("storage", syncLocalUi);
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (voucherCopyTimerRef.current) clearTimeout(voucherCopyTimerRef.current);
     };
@@ -676,6 +969,7 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   // Load 3-level address book from /api/customer/addresses when tab is active
   useEffect(() => {
     if (!profile || activeSection !== "so-dia-chi") return;
+    if (getFreshAddressesCache()) return;
     const controller = new AbortController();
 
     fetch("/api/customer/addresses", { cache: "no-store", signal: controller.signal })
@@ -692,7 +986,9 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
           setAddressesLoaded(true);
           return;
         }
-        setAddresses(parseAddressesPayload(obj.addresses));
+        const parsed = parseAddressesPayload(obj.addresses);
+        writeAddressesTabCache(parsed);
+        setAddresses(parsed);
         setAddressesError("");
         setAddressesLoaded(true);
       })
@@ -704,11 +1000,12 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       });
 
     return () => controller.abort();
-  }, [profile, activeSection]);
+  }, [profile, activeSection, refreshNonce]);
 
   // Load wishlist from /api/customer/wishlist and merge any local favorites
   useEffect(() => {
     if (!profile || activeSection !== "yeu-thich") return;
+    if (getFreshWishlistCache()) return;
     const controller = new AbortController();
 
     async function loadWishlistAndMerge() {
@@ -720,10 +1017,11 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         const data: unknown = await res.json().catch(() => null);
         if (controller.signal.aborted) return;
         const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+        const requestOk = Boolean(res.ok && obj?.ok);
 
         let dbItems: CustomerWishlistEntry[] = [];
-        if (res.ok && obj?.ok) {
-          dbItems = parseWishlistPayload(obj.items);
+        if (requestOk) {
+          dbItems = parseWishlistPayload(obj?.items);
           setWishlistError("");
         } else {
           setWishlistError(
@@ -737,7 +1035,7 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         const localSlugs = readLocalFavoriteSlugs();
         const missingLocal = localSlugs.filter((slug) => !existingSlugs.has(slug));
 
-        if (missingLocal.length > 0 && res.ok && obj?.ok) {
+        if (missingLocal.length > 0 && requestOk) {
           const syncedEntries: CustomerWishlistEntry[] = [];
           for (const slug of missingLocal.slice(0, 20)) {
             if (controller.signal.aborted) return;
@@ -772,7 +1070,7 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
           if (syncedEntries.length > 0) {
             dbItems = [...syncedEntries, ...dbItems];
           }
-        } else if (missingLocal.length > 0 && (!res.ok || !obj?.ok)) {
+        } else if (missingLocal.length > 0 && !requestOk) {
           // Graceful local fallback if DB table isn't available yet
           const fallbackItems = missingLocal.map((slug) => ({
             productSlug: slug,
@@ -796,8 +1094,15 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
             slugsToFetch.push(item.productSlug);
           }
         }
+        const mergedMeta: Record<string, WishlistProductMeta> = {
+          ...(wishlistTabCache?.metaMap ?? {}),
+          ...nextMeta,
+        };
         if (Object.keys(nextMeta).length > 0) {
           setWishlistMetaMap((prev) => ({ ...prev, ...nextMeta }));
+        }
+        if (requestOk) {
+          writeWishlistTabCache(dbItems, mergedMeta);
         }
 
         if (slugsToFetch.length > 0) {
@@ -842,7 +1147,11 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
             if (entry) fetchedMap[entry.slug] = entry;
           }
           if (Object.keys(fetchedMap).length > 0) {
+            Object.assign(mergedMeta, fetchedMap);
             setWishlistMetaMap((prev) => ({ ...prev, ...fetchedMap }));
+            if (requestOk) {
+              writeWishlistTabCache(dbItems, mergedMeta);
+            }
           }
         }
       } catch {
@@ -855,11 +1164,12 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
 
     void loadWishlistAndMerge();
     return () => controller.abort();
-  }, [profile, activeSection]);
+  }, [profile, activeSection, refreshNonce]);
 
   // Load loyalty tier details & ledger history from /api/customer/loyalty
   useEffect(() => {
     if (!profile || activeSection !== "diem-thuong") return;
+    if (getFreshLoyaltyCache()) return;
     const controller = new AbortController();
 
     fetch("/api/customer/loyalty?limit=50", { cache: "no-store", signal: controller.signal })
@@ -880,34 +1190,41 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
           obj.loyalty && typeof obj.loyalty === "object"
             ? (obj.loyalty as Record<string, unknown>)
             : null;
+        let nextVndPerPoint = loyaltyTabCache?.vndPerPoint ?? 10_000;
         if (loyaltyObj) {
-          setLoyalty((prev) => ({
-            ...prev,
-            tier:
-              loyaltyObj.tier === "Member" ||
-              loyaltyObj.tier === "Silver" ||
-              loyaltyObj.tier === "Gold" ||
-              loyaltyObj.tier === "Diamond"
-                ? loyaltyObj.tier
-                : prev.tier,
-            points: typeof loyaltyObj.points === "number" ? loyaltyObj.points : prev.points,
-            nextTier:
-              loyaltyObj.nextTier === null ||
-              loyaltyObj.nextTier === "Member" ||
-              loyaltyObj.nextTier === "Silver" ||
-              loyaltyObj.nextTier === "Gold" ||
-              loyaltyObj.nextTier === "Diamond"
-                ? loyaltyObj.nextTier
-                : prev.nextTier,
-            pointsToNextTier:
-              typeof loyaltyObj.pointsToNextTier === "number"
-                ? loyaltyObj.pointsToNextTier
-                : prev.pointsToNextTier,
-          }));
+          setLoyalty((prev) => {
+            const updated: CustomerLoyaltySummary = {
+              ...prev,
+              tier:
+                loyaltyObj.tier === "Member" ||
+                loyaltyObj.tier === "Silver" ||
+                loyaltyObj.tier === "Gold" ||
+                loyaltyObj.tier === "Diamond"
+                  ? loyaltyObj.tier
+                  : prev.tier,
+              points: typeof loyaltyObj.points === "number" ? loyaltyObj.points : prev.points,
+              nextTier:
+                loyaltyObj.nextTier === null ||
+                loyaltyObj.nextTier === "Member" ||
+                loyaltyObj.nextTier === "Silver" ||
+                loyaltyObj.nextTier === "Gold" ||
+                loyaltyObj.nextTier === "Diamond"
+                  ? loyaltyObj.nextTier
+                  : prev.nextTier,
+              pointsToNextTier:
+                typeof loyaltyObj.pointsToNextTier === "number"
+                  ? loyaltyObj.pointsToNextTier
+                  : prev.pointsToNextTier,
+            };
+            patchPortalDataCache({ loyalty: updated });
+            return updated;
+          });
           if (typeof loyaltyObj.vndPerPoint === "number" && loyaltyObj.vndPerPoint > 0) {
-            setLoyaltyVndPerPoint(loyaltyObj.vndPerPoint);
+            nextVndPerPoint = loyaltyObj.vndPerPoint;
+            setLoyaltyVndPerPoint(nextVndPerPoint);
           }
         }
+        let nextCatalog: RewardCatalogItem[] = loyaltyTabCache?.catalog ?? DEFAULT_REWARD_CATALOG;
         if (Array.isArray(obj.rewardCatalog) && obj.rewardCatalog.length > 0) {
           const parsedCatalog = obj.rewardCatalog
             .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
@@ -921,9 +1238,18 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
               validDays: typeof entry.validDays === "number" ? entry.validDays : 90,
             }))
             .filter((entry) => entry.id && entry.pointsCost > 0);
-          if (parsedCatalog.length > 0) setRewardCatalog(parsedCatalog);
+          if (parsedCatalog.length > 0) {
+            nextCatalog = parsedCatalog;
+            setRewardCatalog(parsedCatalog);
+          }
         }
-        setLoyaltyLedger(parseLoyaltyLedgerPayload(obj.ledger));
+        const nextLedger = parseLoyaltyLedgerPayload(obj.ledger);
+        writeLoyaltyTabCache({
+          ledger: nextLedger,
+          vndPerPoint: nextVndPerPoint,
+          catalog: nextCatalog,
+        });
+        setLoyaltyLedger(nextLedger);
         setLoyaltyLedgerError("");
         setLoyaltyLedgerLoaded(true);
       })
@@ -935,11 +1261,12 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       });
 
     return () => controller.abort();
-  }, [profile, activeSection]);
+  }, [profile, activeSection, refreshNonce]);
 
   // Load active public vouchers from /api/vouchers when uu-dai tab is active
   useEffect(() => {
     if (activeSection !== "uu-dai") return;
+    if (getFreshVouchersCache()) return;
     const controller = new AbortController();
 
     fetch("/api/vouchers", { cache: "no-store", signal: controller.signal })
@@ -956,7 +1283,9 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
           setVouchersLoaded(true);
           return;
         }
-        setVouchers(parseVouchersPayload(obj.vouchers));
+        const parsed = parseVouchersPayload(obj.vouchers);
+        writeVouchersTabCache(parsed);
+        setVouchers(parsed);
         setVouchersError("");
         setVouchersLoaded(true);
       })
@@ -968,7 +1297,22 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       });
 
     return () => controller.abort();
-  }, [activeSection]);
+  }, [activeSection, refreshNonce]);
+
+  function handleManualRefresh() {
+    if (refreshing) return;
+    if (activeSection === "so-dia-chi") {
+      clearAddressesTabCache();
+    } else if (activeSection === "yeu-thich") {
+      clearWishlistTabCache();
+    } else if (activeSection === "diem-thuong") {
+      clearLoyaltyTabCache();
+    } else if (activeSection === "uu-dai") {
+      clearVouchersTabCache();
+    }
+    void fetchPortalData({ force: true, silent: true });
+    setRefreshNonce((prev) => prev + 1);
+  }
 
   function openAddAddressForm() {
     setAddrLabelInput("Nhà riêng");
@@ -1018,12 +1362,12 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
       const createdList = parseAddressesPayload([obj.address]);
       if (createdList.length > 0) {
         const created = createdList[0];
-        setAddresses((prev) => {
-          const updated = created.isDefault
-            ? prev.map((item) => ({ ...item, isDefault: false }))
-            : prev;
-          return created.isDefault ? [created, ...updated] : [...updated, created];
-        });
+        const updated = created.isDefault
+          ? addresses.map((item) => ({ ...item, isDefault: false }))
+          : addresses;
+        const nextAddresses = created.isDefault ? [created, ...updated] : [...updated, created];
+        setAddresses(nextAddresses);
+        writeAddressesTabCache(nextAddresses);
       }
       setShowAddAddressForm(false);
       setSaveSuccessMsg(
@@ -1057,11 +1401,11 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         );
         return;
       }
-      setAddresses((prev) => {
-        const next = prev.map((item) => ({ ...item, isDefault: item.id === addressId }));
-        next.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
-        return next;
-      });
+      const nextAddresses = addresses
+        .map((item) => ({ ...item, isDefault: item.id === addressId }))
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+      setAddresses(nextAddresses);
+      writeAddressesTabCache(nextAddresses);
       setSaveSuccessMsg("Đã đặt địa chỉ giao hàng mặc định.");
     } catch {
       setSaveErrorMsg("Lỗi kết nối máy chủ khi cập nhật địa chỉ mặc định.");
@@ -1090,7 +1434,9 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         );
         return;
       }
-      setAddresses((prev) => prev.filter((item) => item.id !== addr.id));
+      const nextAddresses = addresses.filter((item) => item.id !== addr.id);
+      setAddresses(nextAddresses);
+      writeAddressesTabCache(nextAddresses);
       setSaveSuccessMsg("Đã xóa địa chỉ khỏi sổ địa chỉ.");
     } catch {
       setSaveErrorMsg("Lỗi kết nối máy chủ khi xóa địa chỉ.");
@@ -1120,7 +1466,9 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         return;
       }
       removeLocalFavoriteSlug(slug);
-      setWishlistItems((prev) => prev.filter((item) => item.productSlug !== slug));
+      const nextWishlist = wishlistItems.filter((item) => item.productSlug !== slug);
+      setWishlistItems(nextWishlist);
+      writeWishlistTabCache(nextWishlist, wishlistMetaMap);
       setSaveSuccessMsg("Đã xóa sản phẩm khỏi danh sách yêu thích.");
     } catch {
       setSaveErrorMsg("Lỗi kết nối máy chủ khi cập nhật danh sách yêu thích.");
@@ -1145,6 +1493,7 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
   }
 
   async function handleLogout() {
+    clearCustomerPortalCaches();
     try {
       await logoutProviderSession();
     } catch {
@@ -1180,6 +1529,10 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         setFullNameInput(data.profile.fullName || "");
         setPhoneInput(data.profile.phone || "");
         setAddressInput(data.profile.defaultAddress || "");
+        patchPortalDataCache(
+          { profile: data.profile },
+          { profile: data.profile, orders, loyalty },
+        );
       }
       setSaveSuccessMsg(data.message || "Đã lưu cập nhật hồ sơ thành công.");
     } catch {
@@ -1227,13 +1580,14 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
         setSaveErrorMsg(data?.error || "Không thể hủy đơn hàng lúc này.");
         return;
       }
-      setOrders((prev) =>
-        prev.map((item) =>
-          item.orderCode === order.orderCode
-            ? { ...item, status: "cancelled", statusLabel: "Đã hủy" }
-            : item,
-        ),
+      const nextOrders = orders.map((item) =>
+        item.orderCode === order.orderCode
+          ? { ...item, status: "cancelled" as const, statusLabel: "Đã hủy" }
+          : item,
       );
+      setOrders(nextOrders);
+      patchPortalDataCache({ orders: nextOrders });
+      clearLoyaltyTabCache();
       setExpandedQrOrderCode((prev) => (prev === order.orderCode ? null : prev));
       setSaveSuccessMsg(`Đã hủy đơn hàng ${order.orderCode} thành công.`);
     } catch {
@@ -1506,7 +1860,16 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                     })}
                   </nav>
 
-                  <div className="border-t border-[#efe2d4] bg-[#faf5f0]/60 p-3">
+                  <div className="border-t border-[#efe2d4] bg-[#faf5f0]/60 p-3 space-y-2">
+                    <button
+                      type="button"
+                      disabled={refreshing}
+                      onClick={handleManualRefresh}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#e6d5c5] bg-white px-3 py-2 text-xs font-semibold text-[#5c493e] transition hover:border-[#b86b4b] hover:bg-[#faf5f0] disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                      <span>{refreshing ? "Đang đồng bộ..." : "Làm mới dữ liệu"}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleLogout()}
@@ -2401,7 +2764,6 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                           type="button"
                           onClick={() => {
                             clearLocation();
-                            setUserLocationShort("Chọn khu vực của bạn");
                           }}
                           className="px-2 py-1 text-xs font-medium text-[#7c685c] underline transition hover:text-[#3d2e24]"
                         >
@@ -2597,13 +2959,24 @@ export function CustomerPortalView({ initialSection = "tai-khoan", section }: Cu
                                       minOrderAmount: json.redemption.minOrderAmount,
                                       expiresAt: json.redemption.expiresAt,
                                     });
-                                    setLoyalty((prev) => ({
-                                      ...prev,
-                                      points: json.redemption!.remainingPoints,
-                                    }));
+                                    const nextLoyalty: CustomerLoyaltySummary = {
+                                      ...loyalty,
+                                      points: json.redemption.remainingPoints,
+                                    };
+                                    setLoyalty(nextLoyalty);
+                                    patchPortalDataCache({ loyalty: nextLoyalty });
+                                    const nextLedger = json.redemption.ledgerEntry
+                                      ? [json.redemption.ledgerEntry, ...loyaltyLedger]
+                                      : loyaltyLedger;
                                     if (json.redemption.ledgerEntry) {
-                                      setLoyaltyLedger((prev) => [json.redemption!.ledgerEntry, ...prev]);
+                                      setLoyaltyLedger(nextLedger);
                                     }
+                                    writeLoyaltyTabCache({
+                                      ledger: nextLedger,
+                                      vndPerPoint: loyaltyVndPerPoint,
+                                      catalog: rewardCatalog,
+                                    });
+                                    clearVouchersTabCache();
                                   } catch {
                                     setRedeemError("Không thể kết nối máy chủ đổi điểm.");
                                   } finally {

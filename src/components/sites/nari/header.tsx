@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import Image from "next/image";
@@ -29,7 +29,14 @@ import { NariHomeLogo } from "@/components/sites/nari/nari-home-logo";
 import { ModalLoadingOverlay } from "@/components/sites/nari/ui-skeletons";
 import { readLocation, formatLocationShort } from "@/lib/campaigns-location";
 import { AUTH_CHANGE_EVENT } from "@/lib/auth";
-import { CLOSED_SESSION_CAPABILITIES, fetchSessionCapabilities } from "@/lib/session-capabilities";
+import {
+  CLOSED_SESSION_CAPABILITIES,
+  fetchSessionCapabilities,
+  getCachedSessionCapabilities,
+  invalidateSessionCapabilitiesCache,
+  subscribeSessionCapabilities,
+  type SessionCapabilities,
+} from "@/lib/session-capabilities";
 import { getInteractiveUiData } from "@/lib/interactive-ui";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 
@@ -83,6 +90,54 @@ async function fetchRemoteInteractiveUiData(): Promise<ReturnType<typeof getInte
   return inflightRemoteUiData;
 }
 
+const DEFAULT_LOCATION_LABEL = "Chọn khu vực của bạn";
+
+function subscribeCartCount(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("demo-cart-change", callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener("demo-cart-change", callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function getCartCountSnapshot(): number {
+  return readCart().reduce((sum, item) => sum + item.quantity, 0);
+}
+
+function getCartCountServerSnapshot(): number {
+  return 0;
+}
+
+function subscribeLocationLabel(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("nari-location-change", callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener("nari-location-change", callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function getLocationLabelSnapshot(): string {
+  return formatLocationShort(readLocation());
+}
+
+function getLocationLabelServerSnapshot(): string {
+  return DEFAULT_LOCATION_LABEL;
+}
+
+function getServerSessionCapabilities(): SessionCapabilities {
+  return CLOSED_SESSION_CAPABILITIES;
+}
+
+function formatAccountLabel(email?: string): string {
+  const localPart = email?.split("@")[0]?.trim();
+  if (!localPart) return "Tài khoản của tôi";
+  return localPart.length > 16 ? `${localPart.slice(0, 15)}…` : localPart;
+}
+
 export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesState } = {}) {
   const [remoteUiData, setRemoteUiData] = useState<ReturnType<typeof getInteractiveUiData> | null>(
     () => (liveCatalog ? null : cachedRemoteUiData),
@@ -96,9 +151,21 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
     uiData.megaMenu[0]?.slug || "cham-soc-da-mat-c4.html"
   );
   const [panel, setPanel] = useState<"account" | "location" | null>(null);
-  const [cart, setCart] = useState(0);
-  const [locationLabel, setLocationLabel] = useState("Chọn khu vực của bạn");
-  const [capabilities, setCapabilities] = useState(CLOSED_SESSION_CAPABILITIES);
+  const capabilities = useSyncExternalStore(
+    subscribeSessionCapabilities,
+    getCachedSessionCapabilities,
+    getServerSessionCapabilities,
+  );
+  const cart = useSyncExternalStore(
+    subscribeCartCount,
+    getCartCountSnapshot,
+    getCartCountServerSnapshot,
+  );
+  const locationLabel = useSyncExternalStore(
+    subscribeLocationLabel,
+    getLocationLabelSnapshot,
+    getLocationLabelServerSnapshot,
+  );
 
   // Interactive Search Popup state (live Nari Home click/focus behavior)
   const [searchQuery, setSearchQuery] = useState("");
@@ -153,39 +220,12 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
   );
 
   useEffect(() => {
-    const refresh = () =>
-      setCart(readCart().reduce((sum, item) => sum + item.quantity, 0));
-    refresh();
-    window.addEventListener("demo-cart-change", refresh);
-    window.addEventListener("storage", refresh);
-    return () => {
-      window.removeEventListener("demo-cart-change", refresh);
-      window.removeEventListener("storage", refresh);
-    };
-  }, []);
-
-  useEffect(() => {
-    const refreshLoc = () => {
-      const loc = readLocation();
-      setLocationLabel(formatLocationShort(loc));
-    };
-    refreshLoc();
-    window.addEventListener("nari-location-change", refreshLoc);
-    window.addEventListener("storage", refreshLoc);
-    return () => {
-      window.removeEventListener("nari-location-change", refreshLoc);
-      window.removeEventListener("storage", refreshLoc);
-    };
-  }, []);
-
-  useEffect(() => {
     let active = true;
     let version = 0;
-    const refreshAuth = () => {
+    const syncAuth = (force: boolean) => {
       const current = ++version;
-      void fetchSessionCapabilities().then(value => {
+      void fetchSessionCapabilities(force).then((value) => {
         if (active && current === version) {
-          setCapabilities(value);
           if (value.authenticated) {
             void syncCartWithServerOnLogin("authenticated");
           } else {
@@ -194,13 +234,17 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
         }
       });
     };
-    refreshAuth();
-    window.addEventListener(AUTH_CHANGE_EVENT, refreshAuth);
-    window.addEventListener("storage", refreshAuth);
+    const handleAuthChange = () => {
+      invalidateSessionCapabilitiesCache();
+      syncAuth(true);
+    };
+    syncAuth(false);
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+    window.addEventListener("storage", handleAuthChange);
     return () => {
       active = false;
-      window.removeEventListener(AUTH_CHANGE_EVENT, refreshAuth);
-      window.removeEventListener("storage", refreshAuth);
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
     };
   }, []);
 
@@ -774,11 +818,19 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
               <UserRound />
               <span>
                 {capabilities.authenticated ? (
-                  <>
-                    Đã đăng nhập
-                    <br />
-                    <b>Màn hình được cấp quyền ⌄</b>
-                  </>
+                  capabilities.catalogAccess || capabilities.staffPortalAccess ? (
+                    <>
+                      Tài khoản nội bộ
+                      <br />
+                      <b>Quản trị &amp; Hồ sơ ⌄</b>
+                    </>
+                  ) : (
+                    <>
+                      Xin chào
+                      <br />
+                      <b>{formatAccountLabel(capabilities.email)} ⌄</b>
+                    </>
+                  )
                 ) : (
                   <>
                     Đăng nhập / Đăng ký
@@ -1189,7 +1241,14 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
       )}
 
       {panel === "account" ? (
-        <AccountDialog onClose={() => setPanel(null)} capabilities={capabilities} onLoggedOut={() => setCapabilities({ ...CLOSED_SESSION_CAPABILITIES })} />
+        <AccountDialog
+          onClose={() => setPanel(null)}
+          capabilities={capabilities}
+          onLoggedOut={() => {
+            invalidateSessionCapabilitiesCache();
+            setCartServerSyncEnabled(false);
+          }}
+        />
       ) : (
         panel === "location" && (
           <LocationDialog onClose={() => setPanel(null)} />

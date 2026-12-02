@@ -40,6 +40,8 @@ import {
 } from "@/lib/campaigns-location";
 import { Footer } from "@/components/sites/nari/footer";
 import { NariHomeLogo } from "@/components/sites/nari/nari-home-logo";
+import { AUTH_CHANGE_EVENT } from "@/lib/auth";
+import { fetchSessionCapabilities } from "@/lib/session-capabilities";
 
 const subscribe = (callback: () => void) => {
   window.addEventListener("demo-cart-change", callback);
@@ -122,6 +124,34 @@ interface SavedCustomerAddress {
   streetAddress: string;
   fullAddress: string;
   isDefault: boolean;
+}
+
+const CHECKOUT_CACHE_TTL_MS = 60_000;
+let checkoutVouchersCache: { items: PublicVoucherItem[]; fetchedAt: number } | null = null;
+let checkoutAddressesCache: { items: SavedCustomerAddress[]; fetchedAt: number } | null = null;
+
+if (typeof window !== "undefined") {
+  window.addEventListener(AUTH_CHANGE_EVENT, () => {
+    checkoutAddressesCache = null;
+  });
+}
+
+function readFreshCheckoutVouchers(): PublicVoucherItem[] | null {
+  if (!checkoutVouchersCache) return null;
+  if (Date.now() - checkoutVouchersCache.fetchedAt >= CHECKOUT_CACHE_TTL_MS) {
+    checkoutVouchersCache = null;
+    return null;
+  }
+  return checkoutVouchersCache.items;
+}
+
+function readFreshCheckoutAddresses(): SavedCustomerAddress[] | null {
+  if (!checkoutAddressesCache) return null;
+  if (Date.now() - checkoutAddressesCache.fetchedAt >= CHECKOUT_CACHE_TTL_MS) {
+    checkoutAddressesCache = null;
+    return null;
+  }
+  return checkoutAddressesCache.items;
 }
 
 function parseVietQr(raw: unknown): CheckoutVietQrSummary | null {
@@ -350,10 +380,14 @@ export function CheckoutView({
     return eligibility.eligible ? "NariNow 2H" : "Tiêu chuẩn";
   });
 
-  const [savedAddresses, setSavedAddresses] = useState<SavedCustomerAddress[]>([]);
+  const [savedAddresses, setSavedAddresses] = useState<SavedCustomerAddress[]>(
+    () => readFreshCheckoutAddresses() ?? [],
+  );
   const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string>("");
 
-  const [availableVouchers, setAvailableVouchers] = useState<PublicVoucherItem[]>([]);
+  const [availableVouchers, setAvailableVouchers] = useState<PublicVoucherItem[]>(
+    () => readFreshCheckoutVouchers() ?? [],
+  );
   const [voucherInput, setVoucherInput] = useState<string>("");
   const [appliedVoucher, setAppliedVoucher] = useState<AppliedVoucherState | null>(null);
   const [voucherBusy, setVoucherBusy] = useState<boolean>(false);
@@ -428,31 +462,71 @@ export function CheckoutView({
     appliedVoucher?.code,
   ]);
 
-  // Fetch public active vouchers & customer saved addresses (silently ignore 401 for guests)
+  // Fetch public active vouchers & customer saved addresses (only for authenticated sessions)
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch("/api/vouchers", { cache: "no-store", signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data: unknown = await res.json().catch(() => null);
-        if (controller.signal.aborted || !data || typeof data !== "object") return;
-        const obj = data as Record<string, unknown>;
-        setAvailableVouchers(parsePublicVouchers(obj.vouchers));
-      })
-      .catch(() => {});
+    if (!readFreshCheckoutVouchers()) {
+      fetch("/api/vouchers", { cache: "no-store", signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data: unknown = await res.json().catch(() => null);
+          if (controller.signal.aborted || !data || typeof data !== "object") return;
+          const obj = data as Record<string, unknown>;
+          const parsed = parsePublicVouchers(obj.vouchers);
+          checkoutVouchersCache = { items: parsed, fetchedAt: Date.now() };
+          setAvailableVouchers(parsed);
+        })
+        .catch(() => {});
+    }
 
-    fetch("/api/customer/addresses", { cache: "no-store", signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data: unknown = await res.json().catch(() => null);
-        if (controller.signal.aborted || !data || typeof data !== "object") return;
-        const obj = data as Record<string, unknown>;
-        setSavedAddresses(parseSavedAddresses(obj.addresses));
-      })
-      .catch(() => {});
+    if (!readFreshCheckoutAddresses()) {
+      void fetchSessionCapabilities()
+        .then(async (session) => {
+          if (controller.signal.aborted || !session.authenticated) return;
+          const res = await fetch("/api/customer/addresses", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!res.ok) return;
+          const data: unknown = await res.json().catch(() => null);
+          if (controller.signal.aborted || !data || typeof data !== "object") return;
+          const obj = data as Record<string, unknown>;
+          const parsed = parseSavedAddresses(obj.addresses);
+          checkoutAddressesCache = { items: parsed, fetchedAt: Date.now() };
+          setSavedAddresses(parsed);
+        })
+        .catch(() => {});
+    }
 
-    return () => controller.abort();
+    const handleAuthChange = () => {
+      checkoutAddressesCache = null;
+      setSavedAddresses([]);
+      setSelectedSavedAddressId("");
+      void fetchSessionCapabilities()
+        .then(async (session) => {
+          if (controller.signal.aborted || !session.authenticated) return;
+          const res = await fetch("/api/customer/addresses", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!res.ok) return;
+          const data: unknown = await res.json().catch(() => null);
+          if (controller.signal.aborted || !data || typeof data !== "object") return;
+          const obj = data as Record<string, unknown>;
+          const parsed = parseSavedAddresses(obj.addresses);
+          checkoutAddressesCache = { items: parsed, fetchedAt: Date.now() };
+          setSavedAddresses(parsed);
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+
+    return () => {
+      controller.abort();
+      window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange);
+    };
   }, []);
 
   // Re-validate applied voucher asynchronously when cart subtotal changes

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createBrowserClient } from "@supabase/ssr";
 import {
   AlertCircle,
@@ -20,9 +20,20 @@ import {
   UserRound,
 } from "lucide-react";
 import { AUTH_CHANGE_EVENT, clearAuthSession } from "@/lib/auth";
-import { fetchSessionCapabilities } from "@/lib/session-capabilities";
+import {
+  CLOSED_SESSION_CAPABILITIES,
+  fetchSessionCapabilities,
+  getCachedSessionCapabilities,
+  invalidateSessionCapabilitiesCache,
+  subscribeSessionCapabilities,
+  type SessionCapabilities,
+} from "@/lib/session-capabilities";
 
 const GOOGLE_OAUTH_ENABLED = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
+
+function getServerSessionCapabilities(): SessionCapabilities {
+  return CLOSED_SESSION_CAPABILITIES;
+}
 
 export function SupabaseLoginForm({ redirectTo = "" }: { redirectTo?: string }) {
   const router = useRouter();
@@ -33,32 +44,27 @@ export function SupabaseLoginForm({ redirectTo = "" }: { redirectTo?: string }) 
   const [messageTone, setMessageTone] = useState<"status" | "error">("status");
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [catalogAccess, setCatalogAccess] = useState(false);
-  const [staffPortalAccess, setStaffPortalAccess] = useState(false);
-  const initialCheck = useRef<AbortController | null>(null);
+  const cachedCapabilities = useSyncExternalStore(
+    subscribeSessionCapabilities,
+    getCachedSessionCapabilities,
+    getServerSessionCapabilities,
+  );
+  const [localSession, setLocalSession] = useState<SessionCapabilities | null>(null);
+  const effectiveCapabilities = localSession ?? cachedCapabilities;
+  const authenticated = effectiveCapabilities.authenticated;
+  const catalogAccess = effectiveCapabilities.catalogAccess;
+  const staffPortalAccess = effectiveCapabilities.staffPortalAccess;
 
   useEffect(() => {
-    const controller = new AbortController();
-    initialCheck.current = controller;
-    void fetchSessionCapabilities().then((caps) => {
-      if (controller.signal.aborted) return;
-      setAuthenticated(caps.authenticated);
-      setCatalogAccess(caps.catalogAccess);
-      setStaffPortalAccess(caps.staffPortalAccess);
-    });
-    return () => controller.abort();
+    void fetchSessionCapabilities();
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    initialCheck.current?.abort();
     setBusy(true);
     setMessage("");
     setMessageTone("status");
-    setAuthenticated(false);
-    setCatalogAccess(false);
-    setStaffPortalAccess(false);
+    setLocalSession(null);
     try {
       const response = await fetch("/api/session", {
         method: "POST",
@@ -70,13 +76,20 @@ export function SupabaseLoginForm({ redirectTo = "" }: { redirectTo?: string }) 
         throw new Error(typeof data.error === "string" ? data.error : "Đăng nhập chưa khả dụng.");
       }
       clearAuthSession();
-      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
-      setPassword("");
-      setAuthenticated(true);
       const hasCatalog = data.catalogAccess === true;
       const hasStaff = data.staffPortalAccess === true;
-      setCatalogAccess(hasCatalog);
-      setStaffPortalAccess(hasStaff);
+      invalidateSessionCapabilitiesCache();
+      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+      void fetchSessionCapabilities(true).then(() => {
+        setLocalSession(null);
+      });
+      setPassword("");
+      setLocalSession({
+        authenticated: true,
+        catalogAccess: hasCatalog,
+        staffPortalAccess: hasStaff,
+        email: email.trim().toLowerCase() || undefined,
+      });
 
       if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
         router.push(redirectTo);
@@ -100,7 +113,6 @@ export function SupabaseLoginForm({ redirectTo = "" }: { redirectTo?: string }) 
 
   async function handleGoogleLogin() {
     if (busy || googleBusy) return;
-    initialCheck.current?.abort();
     setMessage("");
     setMessageTone("status");
 
@@ -146,7 +158,6 @@ export function SupabaseLoginForm({ redirectTo = "" }: { redirectTo?: string }) 
   }
 
   async function logout() {
-    initialCheck.current?.abort();
     setBusy(true);
     setMessage("");
     try {
@@ -158,13 +169,12 @@ export function SupabaseLoginForm({ redirectTo = "" }: { redirectTo?: string }) 
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error("Chưa thể đăng xuất. Vui lòng thử lại.");
       clearAuthSession();
+      setLocalSession(null);
+      invalidateSessionCapabilitiesCache();
       window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
       setPassword("");
       setMessageTone("status");
       setMessage("Đã đăng xuất.");
-      setAuthenticated(false);
-      setCatalogAccess(false);
-      setStaffPortalAccess(false);
     } catch (error) {
       setMessageTone("error");
       setMessage(error instanceof Error ? error.message : "Không thể kết nối.");

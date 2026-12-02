@@ -21,7 +21,12 @@ import {
   X,
 } from "lucide-react";
 import { AUTH_CHANGE_EVENT, clearAuthSession } from "@/lib/auth";
-import { logoutProviderSession, type SessionCapabilities } from "@/lib/session-capabilities";
+import {
+  fetchSessionCapabilities,
+  invalidateSessionCapabilitiesCache,
+  logoutProviderSession,
+  type SessionCapabilities,
+} from "@/lib/session-capabilities";
 
 const GOOGLE_OAUTH_ENABLED = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
 
@@ -67,6 +72,8 @@ export function AccountDialog({
         return;
       }
       clearAuthSession();
+      invalidateSessionCapabilitiesCache();
+      void fetchSessionCapabilities(true);
       setPassword("");
       if (dialog.current?.open) {
         dialog.current.close();
@@ -133,7 +140,9 @@ export function AccountDialog({
     try {
       await logoutProviderSession();
       clearAuthSession();
+      invalidateSessionCapabilitiesCache();
       onLoggedOut();
+      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
       setStatusMessage("Đã đăng xuất an toàn.");
     } catch {
       setErrorMessage("Chưa thể đăng xuất. Vui lòng thử lại.");

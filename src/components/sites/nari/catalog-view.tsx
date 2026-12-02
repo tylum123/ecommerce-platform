@@ -78,6 +78,23 @@ const BRAND_SLUG_TO_NAME_MAP: Record<string, string> = {
   "skin1004": "Skin1004",
 };
 
+const BRANCH_STOCK_CACHE_TTL_MS = 45_000;
+const branchStockCache = new Map<
+  string,
+  { data: ProductBranchStockSummary | null; status: "ready" | "unavailable"; fetchedAt: number }
+>();
+
+function readFreshBranchStockCache(productSlug: string) {
+  if (!productSlug) return null;
+  const cached = branchStockCache.get(productSlug);
+  if (!cached) return null;
+  if (Date.now() - cached.fetchedAt >= BRANCH_STOCK_CACHE_TTL_MS) {
+    branchStockCache.delete(productSlug);
+    return null;
+  }
+  return cached;
+}
+
 export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?: LiveCatalogOverridesState }) {
   const uiData = useMemo(() => getInteractiveUiData(liveCatalog), [liveCatalog]);
   const found: [string, string] = useMemo(() => {
@@ -860,13 +877,17 @@ export function ProductView({
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
 
+  const productSlug = p?.slug ?? "";
+
   // Sticky Top Bar on Scroll & Live Multi-Branch Stock Drawer
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [branchStock, setBranchStock] =
-    useState<ProductBranchStockSummary | null>(null);
+    useState<ProductBranchStockSummary | null>(
+      () => readFreshBranchStockCache(productSlug)?.data ?? null,
+    );
   const [branchStockStatus, setBranchStockStatus] = useState<
     "loading" | "ready" | "unavailable"
-  >("loading");
+  >(() => readFreshBranchStockCache(productSlug)?.status ?? "loading");
   const [showBranchModal, setShowBranchModal] = useState(false);
 
   useEffect(() => {
@@ -877,10 +898,21 @@ export function ProductView({
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const productSlug = p?.slug ?? "";
-
   useEffect(() => {
     if (!productSlug) return;
+    const cached = readFreshBranchStockCache(productSlug);
+    if (cached) {
+      let active = true;
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setBranchStock(cached.data);
+        setBranchStockStatus(cached.status);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     let active = true;
     const controller = new AbortController();
     fetch(`/api/ui-config?slug=${encodeURIComponent(productSlug)}`, {
@@ -890,9 +922,19 @@ export function ProductView({
       .then((json: { branchStock?: ProductBranchStockSummary | null } | null) => {
         if (!active) return;
         if (json?.branchStock && json.branchStock.branches.length > 0) {
+          branchStockCache.set(productSlug, {
+            data: json.branchStock,
+            status: "ready",
+            fetchedAt: Date.now(),
+          });
           setBranchStock(json.branchStock);
           setBranchStockStatus("ready");
         } else {
+          branchStockCache.set(productSlug, {
+            data: null,
+            status: "unavailable",
+            fetchedAt: Date.now(),
+          });
           setBranchStock(null);
           setBranchStockStatus("unavailable");
         }

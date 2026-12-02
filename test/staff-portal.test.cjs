@@ -133,7 +133,7 @@ test('storefront capability navigation ignores role claims and logs out through 
     globalThis.fetch = async () => Response.json({ ok:true,user:{ id:'verified',role:'admin' },businessAccess:false });
     assert.deepEqual(await fetchSessionCapabilities(),{ authenticated:true,catalogAccess:false,staffPortalAccess:false });
     globalThis.fetch = async () => Response.json({ ok:true,user:{ id:'verified' },catalogAccess:true,staffPortalAccess:true });
-    const capabilities = await fetchSessionCapabilities();
+    const capabilities = await fetchSessionCapabilities(true);
     assert.equal(capabilities.catalogAccess,true);
     const React = require('react');
     const { renderToStaticMarkup } = require('react-dom/server');
