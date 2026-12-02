@@ -230,7 +230,7 @@ const supportTopics: SupportTopic[] = [
   {
     slug: "tai-khoan",
     title: "Hướng dẫn đăng ký và quản lý tài khoản",
-    category: "Tài khoản & OTP",
+    category: "Tài khoản & Xác thực",
     summary:
       "Đăng ký thành viên Nari Home để tích điểm Nari Rewards, theo dõi đơn hàng và quản lý sổ địa chỉ nhận hàng.",
     sourceUrl: "https://narihome.io.vn/ho-tro/tai-khoan",
@@ -246,17 +246,24 @@ const supportTopics: SupportTopic[] = [
   },
   {
     slug: "ma-xac-thuc-otp",
-    title: "Câu hỏi thường gặp về mã xác thực OTP",
-    category: "Tài khoản & OTP",
+    title: "Xác thực email & Khôi phục mật khẩu tài khoản",
+    category: "Tài khoản & Xác thực",
     summary:
-      "Giải đáp các tình huống khi nhận mã xác thực OTP qua SMS hoặc email khi đăng nhập và đặt hàng.",
+      "Hướng dẫn xác thực email khi đăng ký tài khoản Nari Home bằng Email & Mật khẩu và cách khôi phục mật khẩu qua email khi cần.",
     sourceUrl: "https://narihome.io.vn/ho-tro/ma-xac-thuc-otp",
     sections: [
       {
-        heading: "Không nhận được mã OTP",
+        heading: "Đăng nhập và xác thực email tài khoản",
         body: [
-          "Kiểm tra lại sóng điện thoại hoặc hộp thư rác (Spam), sau đó chọn gửi lại mã sau 60 giây.",
-          "Liên hệ tổng đài 1800 6324 nếu vẫn gặp sự cố xác thực.",
+          "Tài khoản Nari Home sử dụng cơ chế đăng ký và đăng nhập bằng Email và Mật khẩu bảo mật.",
+          "Sau khi đăng ký, hệ thống có thể gửi email xác thực đến hộp thư bạn đã cung cấp để kích hoạt và bảo vệ tài khoản.",
+        ],
+      },
+      {
+        heading: "Khôi phục mật khẩu qua email",
+        body: [
+          "Nếu quên mật khẩu, hãy chọn \"Quên mật khẩu\" tại màn hình đăng nhập và nhập đúng email đã đăng ký để nhận liên kết đặt lại mật khẩu.",
+          "Trường hợp không thấy email trong hộp thư đến, vui lòng kiểm tra thư mục Spam/Quảng cáo trước khi gửi lại yêu cầu, hoặc liên hệ tổng đài 1800 6324 để được hỗ trợ.",
         ],
       },
     ],
@@ -497,7 +504,7 @@ export function getFooterData(): FooterData {
           { name: "Chính sách bảo mật thông tin", href: "/ho-tro/chinh-sach-bao-mat" },
           { name: "Điều khoản sử dụng", href: "/ho-tro/dieu-khoan-su-dung" },
           { name: "Thông tin liên hệ & Văn phòng", href: "/ho-tro/lien-he" },
-          { name: "Câu hỏi thường gặp về OTP", href: "/ho-tro/ma-xac-thuc-otp" },
+          { name: "Xác thực email & khôi phục mật khẩu", href: "/ho-tro/ma-xac-thuc-otp" },
           { name: "Tài khoản thành viên", href: "/ho-tro/tai-khoan" },
         ],
       },

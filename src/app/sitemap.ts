@@ -75,13 +75,36 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  // 2. All 36 Categories
-  const categoryRoutes: MetadataRoute.Sitemap = categories.map(([, slug]) => ({
+  // 2. Categories (strictly from live PostgreSQL references when active)
+  const categorySlugs: string[] =
+    liveCatalog.source === "postgres"
+      ? (liveCatalog.references?.categories ?? [])
+          .map((cat) => cat.slug)
+          .filter(Boolean)
+      : categories.map(([, slug]) => slug);
+  const categoryRoutes: MetadataRoute.Sitemap = Array.from(new Set(categorySlugs)).map((slug) => ({
     url: `${BASE_URL}/danh-muc/${slug}`,
     lastModified: currentDate,
     changeFrequency: "daily",
     priority: 0.8,
   }));
+
+  // 2b. Brands (from live PostgreSQL references when active)
+  const brandRoutes: MetadataRoute.Sitemap =
+    liveCatalog.source === "postgres"
+      ? Array.from(
+          new Set(
+            (liveCatalog.references?.brands ?? [])
+              .map((brand) => brand.slug)
+              .filter(Boolean),
+          ),
+        ).map((slug) => ({
+          url: `${BASE_URL}/thuong-hieu/${slug}`,
+          lastModified: currentDate,
+          changeFrequency: "weekly",
+          priority: 0.7,
+        }))
+      : [];
 
   // 3. All Catalog Products
   const seenProductSlugs = new Set<string>();
@@ -116,6 +139,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...coreRoutes,
     ...categoryRoutes,
+    ...brandRoutes,
     ...productRoutes,
     ...supportRoutes,
   ];

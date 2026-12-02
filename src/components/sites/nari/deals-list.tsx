@@ -56,7 +56,7 @@ export function DealsList({ items }: { items: readonly DealProduct[] }) {
           marginBottom: "16px"
         }}
       >
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", flex: "1 1 240px", minWidth: 0 }}>
           <input
             type="search"
             value={search}
@@ -68,7 +68,9 @@ export function DealsList({ items }: { items: readonly DealProduct[] }) {
               border: "1px solid #ddd",
               borderRadius: "4px",
               fontSize: "13px",
-              minWidth: "220px"
+              flex: "1 1 180px",
+              minWidth: 0,
+              maxWidth: "100%"
             }}
           />
           {brands.length > 1 && (
@@ -81,7 +83,8 @@ export function DealsList({ items }: { items: readonly DealProduct[] }) {
                 border: "1px solid #ddd",
                 borderRadius: "4px",
                 fontSize: "13px",
-                background: "white"
+                background: "white",
+                maxWidth: "100%"
               }}
             >
               <option value="">Tất cả thương hiệu ({brands.length})</option>
@@ -113,7 +116,7 @@ export function DealsList({ items }: { items: readonly DealProduct[] }) {
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", fontSize: "12px", maxWidth: "100%" }}>
           <span style={{ color: "#777" }}>Sắp xếp:</span>
           {(
             [

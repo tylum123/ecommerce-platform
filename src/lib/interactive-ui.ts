@@ -413,7 +413,7 @@ export function getInteractiveUiData(
 
   return {
     scrapedAt: liveCatalog.updatedAt || "",
-    source: "https://narihome.vn/",
+    source: "https://narihome.io.vn/",
     topBanner: {
       alt: firstBanner?.alt || "Nari Home — Mỹ phẩm chính hãng 100%",
       src: firstBanner?.src || "/nari-home-banner.jpg",

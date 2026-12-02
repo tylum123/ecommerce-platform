@@ -53,21 +53,24 @@ export async function GET(request: Request) {
         }
       }
 
-      return NextResponse.json({
-        ok: true,
-        data: {
-          items,
-          total: items.length,
-          page: 1,
-          limit: requestedSlugs.length,
-          totalPages: 1,
-          facets: {
-            categories: [],
-            brands: [],
-            priceRanges: [],
+      return NextResponse.json(
+        {
+          ok: true,
+          data: {
+            items,
+            total: items.length,
+            page: 1,
+            limit: requestedSlugs.length,
+            totalPages: 1,
+            facets: {
+              categories: [],
+              brands: [],
+              priceRanges: [],
+            },
           },
         },
-      });
+        { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" } },
+      );
     }
 
     const category = searchParams.get("category") || undefined;
@@ -104,10 +107,13 @@ export async function GET(request: Request) {
       limit: !isNaN(limit) ? limit : 20,
     });
 
-    return NextResponse.json({
-      ok: true,
-      data: result,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        data: result,
+      },
+      { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" } },
+    );
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     const unavailable = code === "CATALOG_POSTGRES_UNAVAILABLE" || code === "CATALOG_BACKEND_REQUIRED";

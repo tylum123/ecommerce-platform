@@ -93,38 +93,51 @@ async function readPostgresProductBranchStock(slug: string): Promise<ProductBran
 
 /** Public storefront UI configuration and aggregated branch stock availability. */
 export async function GET(request: Request) {
+  const cacheHeaders = { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" };
   const { searchParams } = new URL(request.url);
   const q = searchParams.get("q");
   if (q !== null) {
-    return NextResponse.json({
-      ok: true,
-      query: q,
-      ...searchCatalogLive(q, 6, await readStorefrontCatalog()),
-      source: "catalog-runtime-overrides-on-snapshot",
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        query: q,
+        ...searchCatalogLive(q, 6, await readStorefrontCatalog()),
+        source: "catalog-runtime-overrides-on-snapshot",
+      },
+      { headers: cacheHeaders },
+    );
   }
 
-  const uiData = getInteractiveUiData();
+  let liveCatalog;
+  try {
+    liveCatalog = await readStorefrontCatalog();
+  } catch {
+    liveCatalog = undefined;
+  }
+  const uiData = getInteractiveUiData(liveCatalog);
   const slug = searchParams.get("slug");
   if (slug) {
-    const product = findCatalogProduct(slug, await readStorefrontCatalog());
+    const product = findCatalogProduct(slug, liveCatalog);
     if (!product) {
       return NextResponse.json({ ok: false, error: "Không tìm thấy sản phẩm." }, { status: 404 });
     }
     const branchStock = await readPostgresProductBranchStock(product.slug);
-    return NextResponse.json({
-      ok: true,
-      source: branchStock ? "postgres" : "catalog-runtime-overrides-on-snapshot",
-      branchStock,
-      data: {
-        slug: product.slug,
-        stock: branchStock ? branchStock.availableStock : null,
-        giftBill: null,
-        availability: branchStock ? (branchStock.inStock ? "in_stock" : "out_of_stock") : "unavailable",
-        productDetailPageUi: uiData.productDetailPageUi,
+    return NextResponse.json(
+      {
+        ok: true,
+        source: branchStock ? "postgres" : "catalog-runtime-overrides-on-snapshot",
+        branchStock,
+        data: {
+          slug: product.slug,
+          stock: branchStock ? branchStock.availableStock : null,
+          giftBill: null,
+          availability: branchStock ? (branchStock.inStock ? "in_stock" : "out_of_stock") : "unavailable",
+          productDetailPageUi: uiData.productDetailPageUi,
+        },
       },
-    });
+      { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
+    );
   }
 
-  return NextResponse.json({ ok: true, source: "ui-snapshot", data: uiData });
+  return NextResponse.json({ ok: true, source: liveCatalog?.source === "postgres" ? "postgres" : "ui-snapshot", data: uiData }, { headers: cacheHeaders });
 }

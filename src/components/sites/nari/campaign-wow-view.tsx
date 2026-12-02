@@ -8,7 +8,6 @@ import {
   Flame,
   Zap,
   MapPin,
-  ExternalLink,
   ShoppingCart,
   Check,
   Sparkles,
@@ -41,17 +40,43 @@ interface CampaignProductItem {
   isFlashDeal?: boolean;
 }
 
+export interface CampaignFlashSaleSlot {
+  id: string;
+  title: string;
+  badgeText?: string;
+  startsAt?: string;
+  endsAt?: string;
+}
+
+function formatFlashSaleWindow(startsAt?: string, endsAt?: string): string {
+  if (!startsAt && !endsAt) return "";
+  const formatter = new Intl.DateTimeFormat("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Ho_Chi_Minh",
+  });
+  const startDate = startsAt ? new Date(startsAt) : null;
+  const endDate = endsAt ? new Date(endsAt) : null;
+  const startLabel = startDate && !Number.isNaN(startDate.getTime()) ? formatter.format(startDate) : "";
+  const endLabel = endDate && !Number.isNaN(endDate.getTime()) ? formatter.format(endDate) : "";
+  if (startLabel && endLabel) return `${startLabel} - ${endLabel}`;
+  return startLabel || endLabel;
+}
+
 export function CampaignWowView({
   campaignData,
   products: allCampaignProducts,
   liveCatalog,
+  flashSales = [],
 }: {
   campaignData: CampaignWowData;
   products: CampaignProductItem[];
   liveCatalog?: LiveCatalogOverridesState;
+  flashSales?: ReadonlyArray<CampaignFlashSaleSlot>;
 }) {
   const [selectedSlot, setSelectedSlot] = useState<string>(
-    campaignData.flashSlots[0]?.id || "slot-09"
+    flashSales[0]?.id ?? ""
   );
   const [selectedBrand, setSelectedBrand] = useState<string>("all");
   const [selectedPriceRange, setSelectedPriceRange] = useState<string>("all");
@@ -123,7 +148,11 @@ export function CampaignWowView({
     }, 2000);
   }
 
-  const activeSlot = campaignData.flashSlots.find((s) => s.id === selectedSlot) || campaignData.flashSlots[0];
+  const activeFlashSale =
+    flashSales.find((sale) => sale.id === selectedSlot) ?? flashSales[0] ?? null;
+  const activeFlashWindow = activeFlashSale
+    ? formatFlashSaleWindow(activeFlashSale.startsAt, activeFlashSale.endsAt)
+    : "";
 
   return (
     <>
@@ -238,24 +267,6 @@ export function CampaignWowView({
                 >
                   <Zap size={14} color="#b86b4b" /> NARINOW 2H TOÀN QUỐC
                 </span>
-                <a
-                  href="https://narihome.io.vn/campaign/wow"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    color: "#faf5f0",
-                    fontSize: "12px",
-                    textDecoration: "underline",
-                    opacity: 0.92,
-                    marginLeft: "8px",
-                  }}
-                >
-                  narihome.io.vn/campaign/wow
-                  <ExternalLink size={12} />
-                </a>
               </div>
             </div>
 
@@ -294,100 +305,135 @@ export function CampaignWowView({
           </div>
         </div>
 
-        {/* Flash Time-Slot Navigation Bar */}
+        {/* Live Flash Sales Strip or Honest Promotional Status Banner */}
         <div className="wrap" style={{ marginTop: "16px" }}>
-          <div
-            style={{
-              backgroundColor: "#3d2e24",
-              borderRadius: "8px",
-              padding: "6px",
-              display: "grid",
-              gridTemplateColumns: `repeat(${campaignData.flashSlots.length}, 1fr)`,
-              gap: "6px",
-              boxShadow: "0 2px 8px rgba(61, 46, 36, 0.12)",
-            }}
-          >
-            {campaignData.flashSlots.map((slot) => {
-              const isSelected = selectedSlot === slot.id;
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  onClick={() => setSelectedSlot(slot.id)}
-                  style={{
-                    backgroundColor: isSelected ? "#b86b4b" : "transparent",
-                    color: "#ffffff",
-                    border: "none",
-                    borderRadius: "6px",
-                    padding: "10px 14px",
-                    textAlign: "center",
-                    transition: "all 0.2s ease",
-                    cursor: "pointer",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: "3px",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <Clock size={15} />
-                    <strong style={{ fontSize: "14px" }}>{slot.time}</strong>
-                  </div>
-                  <span
-                    style={{
-                      fontSize: "11px",
-                      opacity: isSelected ? 1 : 0.85,
-                      fontWeight: isSelected ? 700 : 500,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    {slot.label}
-                    {isSelected && <Flame size={12} />}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: "10px",
-                      backgroundColor: isSelected ? "rgba(0, 0, 0, 0.2)" : "rgba(255, 255, 255, 0.14)",
-                      padding: "2px 8px",
-                      borderRadius: "10px",
-                      marginTop: "2px",
-                    }}
-                  >
-                    {slot.badge}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {flashSales.length > 0 && activeFlashSale ? (
+            <>
+              <div
+                style={{
+                  backgroundColor: "#3d2e24",
+                  borderRadius: "8px",
+                  padding: "6px",
+                  display: "grid",
+                  gridTemplateColumns: `repeat(${Math.min(flashSales.length, 4)}, minmax(0, 1fr))`,
+                  gap: "6px",
+                  boxShadow: "0 2px 8px rgba(61, 46, 36, 0.12)",
+                }}
+              >
+                {flashSales.map((sale) => {
+                  const isSelected = activeFlashSale.id === sale.id;
+                  const windowLabel = formatFlashSaleWindow(sale.startsAt, sale.endsAt);
+                  return (
+                    <button
+                      key={sale.id}
+                      type="button"
+                      onClick={() => setSelectedSlot(sale.id)}
+                      style={{
+                        backgroundColor: isSelected ? "#b86b4b" : "transparent",
+                        color: "#ffffff",
+                        border: "none",
+                        borderRadius: "6px",
+                        padding: "10px 14px",
+                        textAlign: "center",
+                        transition: "all 0.2s ease",
+                        cursor: "pointer",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        gap: "3px",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <Clock size={15} />
+                        <strong style={{ fontSize: "14px" }}>{windowLabel || sale.title}</strong>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          opacity: isSelected ? 1 : 0.85,
+                          fontWeight: isSelected ? 700 : 500,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                        }}
+                      >
+                        {windowLabel ? sale.title : "Đang diễn ra"}
+                        {isSelected && <Flame size={12} />}
+                      </span>
+                      {sale.badgeText && (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            backgroundColor: isSelected ? "rgba(0, 0, 0, 0.2)" : "rgba(255, 255, 255, 0.14)",
+                            padding: "2px 8px",
+                            borderRadius: "10px",
+                            marginTop: "2px",
+                          }}
+                        >
+                          {sale.badgeText}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
 
-          {/* Slot Highlight Notice */}
-          <div
-            style={{
-              backgroundColor: "#f6ece3",
-              border: "1px solid #ebd6c4",
-              borderRadius: "6px",
-              padding: "10px 16px",
-              marginTop: "8px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: "13px",
-              color: "#703c27",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <Flame size={18} color="#b86b4b" />
-              <span>
-                Khung giờ <strong>{activeSlot.time}</strong> ({activeSlot.label}):{" "}
-                <strong>{activeSlot.badge}</strong> — Số lượng ưu đãi có hạn, giá áp dụng tự động trong khung giờ!
+              <div
+                style={{
+                  backgroundColor: "#f6ece3",
+                  border: "1px solid #ebd6c4",
+                  borderRadius: "6px",
+                  padding: "10px 16px",
+                  marginTop: "8px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  fontSize: "13px",
+                  color: "#703c27",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <Flame size={18} color="#b86b4b" />
+                  <span>
+                    Chương trình <strong>{activeFlashSale.title}</strong>
+                    {activeFlashWindow ? ` (${activeFlashWindow})` : ""}
+                    {activeFlashSale.badgeText ? `: ${activeFlashSale.badgeText}` : ""} — Giá ưu đãi được áp dụng trực tiếp trên hệ thống Nari Home.
+                  </span>
+                </div>
+                <span style={{ fontSize: "11px", color: "#6e5a4f" }}>
+                  Cập nhật trực tiếp từ hệ thống Flash Deal Nari Home
+                </span>
+              </div>
+            </>
+          ) : (
+            <div
+              style={{
+                backgroundColor: "#f6ece3",
+                border: "1px solid #ebd6c4",
+                borderRadius: "8px",
+                padding: "12px 18px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "8px",
+                fontSize: "13px",
+                color: "#703c27",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <Sparkles size={16} color="#b86b4b" style={{ flexShrink: 0 }} />
+                <span>
+                  Ưu đãi chính hãng đang áp dụng trực tiếp trên từng sản phẩm — giá hiển thị đã bao gồm khuyến mãi hiện hành tại Nari Home.
+                </span>
+              </div>
+              <span style={{ fontSize: "11px", color: "#6e5a4f", fontWeight: 500 }}>
+                Đồng bộ trực tiếp từ hệ thống Nari Home
               </span>
             </div>
-            <span style={{ fontSize: "11px", color: "#6e5a4f" }}>
-              Cập nhật trực tiếp từ hệ thống Flash Deal Nari Home
-            </span>
-          </div>
+          )}
         </div>
 
         {/* Filter & Sorting Controls */}
@@ -780,7 +826,7 @@ export function CampaignWowView({
               <strong style={{ color: "#3d2e24", display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
                 <Tag size={14} color="#b86b4b" /> Giá Luôn Tốt Nhất
               </strong>
-              <span>Ưu đãi trực tiếp minh bạch theo từng khung giờ khuyến mãi chính hãng.</span>
+              <span>Ưu đãi trực tiếp minh bạch trên từng sản phẩm khuyến mãi chính hãng.</span>
             </div>
           </div>
         </div>

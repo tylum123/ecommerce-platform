@@ -57,8 +57,40 @@ const StorefrontCartDrawer = dynamic(
   { ssr: false },
 );
 
+let cachedRemoteUiData: ReturnType<typeof getInteractiveUiData> | null = null;
+let inflightRemoteUiData: Promise<ReturnType<typeof getInteractiveUiData> | null> | null = null;
+
+async function fetchRemoteInteractiveUiData(): Promise<ReturnType<typeof getInteractiveUiData> | null> {
+  if (cachedRemoteUiData) return cachedRemoteUiData;
+  if (inflightRemoteUiData) return inflightRemoteUiData;
+  inflightRemoteUiData = fetch("/api/ui-config", { cache: "default" })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: ReturnType<typeof getInteractiveUiData>;
+      } | null;
+      if (json?.ok && json.data && Array.isArray(json.data.megaMenu)) {
+        cachedRemoteUiData = json.data;
+        return json.data;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightRemoteUiData = null;
+    });
+  return inflightRemoteUiData;
+}
+
 export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesState } = {}) {
-  const uiData = useMemo(() => getInteractiveUiData(liveCatalog), [liveCatalog]);
+  const [remoteUiData, setRemoteUiData] = useState<ReturnType<typeof getInteractiveUiData> | null>(
+    () => (liveCatalog ? null : cachedRemoteUiData),
+  );
+  const uiData = useMemo(
+    () => (liveCatalog ? getInteractiveUiData(liveCatalog) : remoteUiData ?? getInteractiveUiData()),
+    [liveCatalog, remoteUiData],
+  );
   const [menu, setMenu] = useState(false);
   const [activeCatSlug, setActiveCatSlug] = useState<string>(
     uiData.megaMenu[0]?.slug || "cham-soc-da-mat-c4.html"
@@ -72,7 +104,21 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchAreaRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuOverlayRef = useRef<HTMLDivElement | null>(null);
+  const menuOpenedByHoverRef = useRef(false);
   const menuTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (liveCatalog || remoteUiData) return;
+    let active = true;
+    void fetchRemoteInteractiveUiData().then((data) => {
+      if (active && data) setRemoteUiData(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [liveCatalog, remoteUiData]);
 
   const [remoteSearch, setRemoteSearch] = useState<{
     query: string;
@@ -166,16 +212,26 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
         searchAreaRef.current &&
-        !searchAreaRef.current.contains(event.target as Node)
+        !searchAreaRef.current.contains(target)
       ) {
         setIsSearchOpen(false);
+      }
+      if (
+        menuButtonRef.current &&
+        !menuButtonRef.current.contains(target) &&
+        (!menuOverlayRef.current || !menuOverlayRef.current.contains(target))
+      ) {
+        menuOpenedByHoverRef.current = false;
+        setMenu(false);
       }
     };
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setIsSearchOpen(false);
+        menuOpenedByHoverRef.current = false;
         setMenu(false);
       }
     };
@@ -192,13 +248,31 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
       clearTimeout(menuTimeoutRef.current);
       menuTimeoutRef.current = null;
     }
+    if (!menu) {
+      menuOpenedByHoverRef.current = true;
+    }
     setMenu(true);
   };
 
   const handleMenuMouseLeave = () => {
     menuTimeoutRef.current = setTimeout(() => {
+      menuOpenedByHoverRef.current = false;
       setMenu(false);
-    }, 180);
+    }, 220);
+  };
+
+  const handleMenuButtonClick = () => {
+    if (menuTimeoutRef.current) {
+      clearTimeout(menuTimeoutRef.current);
+      menuTimeoutRef.current = null;
+    }
+    if (menu && menuOpenedByHoverRef.current) {
+      // Hover already opened the menu — keep it pinned open on click instead of snapping shut.
+      menuOpenedByHoverRef.current = false;
+      return;
+    }
+    menuOpenedByHoverRef.current = false;
+    setMenu((prev) => !prev);
   };
 
   return (
@@ -206,6 +280,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
       <div className="top-strip promo-strip">
         <Link
           href={uiData.topBanner.href}
+          prefetch={false}
           style={{
             color: "#f6ece3",
             textDecoration: "none",
@@ -227,7 +302,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
 
       <header className="header site-header header-main-bar">
         <div className="wrap header-inner">
-          <Link className="logo" href="/" aria-label="Nari Home">
+          <Link className="logo" href="/" prefetch={false} aria-label="Nari Home">
             <NariHomeLogo theme="light" />
           </Link>
 
@@ -240,7 +315,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
               {uiData.searchPopup.topBarKeywords.map((kw, index) => (
                 <span key={kw.label}>
                   {index > 0 && "　"}
-                  <Link href={kw.href}>{kw.label}</Link>
+                  <Link href={kw.href} prefetch={false}>{kw.label}</Link>
                 </span>
               ))}
             </div>
@@ -713,7 +788,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
                 )}
               </span>
             </button>
-            <Link href="/he-thong-cua-hang">
+            <Link href="/he-thong-cua-hang" prefetch={false}>
               <Store />
               <span>
                 Hệ thống
@@ -721,7 +796,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
                 <b>cửa hàng</b>
               </span>
             </Link>
-            <Link href="/bao-hanh">
+            <Link href="/bao-hanh" prefetch={false}>
               <ShieldCheck />
               <span>
                 Bảo
@@ -729,7 +804,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
                 <b>hành</b>
               </span>
             </Link>
-            <Link href="/ho-tro">
+            <Link href="/ho-tro" prefetch={false}>
               <Headphones />
               <span>
                 Hỗ trợ
@@ -752,21 +827,23 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
       <nav className="nav subnav-bar">
         <div className="wrap nav-inner">
           <button
-            onClick={() => setMenu((prev) => !prev)}
+            ref={menuButtonRef}
+            type="button"
+            onClick={handleMenuButtonClick}
             onMouseEnter={handleMenuMouseEnter}
             onMouseLeave={handleMenuMouseLeave}
             aria-expanded={menu}
           >
             <Menu size={23} /> DANH MỤC
           </button>
-          <Link href="/deals-dang-dien-ra.html?product_list_order=topsale">
+          <Link href="/deals-dang-dien-ra.html?product_list_order=topsale" prefetch={false}>
             NARI DEALS
           </Link>
-          <Link href="/campaign/wow">HOT DEALS</Link>
-          <Link href="/thuong-hieu">THƯƠNG HIỆU</Link>
-          <Link href="/hang-moi-ve.html?sort=position">HÀNG MỚI VỀ</Link>
-          <Link href="/san-pham-ban-chay.html?sort=topsale">BÁN CHẠY</Link>
-          <Link href={uiData.megaMenu[0]?.href || "/danh-muc/cham-soc-da-mat-c4.html"}>CHĂM SÓC DA</Link>
+          <Link href="/campaign/wow" prefetch={false}>HOT DEALS</Link>
+          <Link href="/thuong-hieu" prefetch={false}>THƯƠNG HIỆU</Link>
+          <Link href="/hang-moi-ve.html?sort=position" prefetch={false}>HÀNG MỚI VỀ</Link>
+          <Link href="/san-pham-ban-chay.html?sort=topsale" prefetch={false}>BÁN CHẠY</Link>
+          <Link href={uiData.megaMenu[0]?.href || "/danh-muc/cham-soc-da-mat-c4.html"} prefetch={false}>CHĂM SÓC DA</Link>
           <div
             style={{
               marginLeft: "auto",
@@ -777,12 +854,14 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
           >
             <Link
               href="/tra-cuu-don-hang"
+              prefetch={false}
               style={{ fontWeight: 500, fontSize: 12 }}
             >
               Tra cứu đơn hàng
             </Link>
             <Link
               href="/cam-nang.html"
+              prefetch={false}
               style={{ fontWeight: 500, fontSize: 12 }}
             >
               Cẩm nang làm đẹp
@@ -801,6 +880,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
       {/* Interactive 3-Column Hover/Click Mega Menu */}
       {menu && (
         <div
+          ref={menuOverlayRef}
           className="menu-overlay"
           onMouseEnter={handleMenuMouseEnter}
           onMouseLeave={handleMenuMouseLeave}
@@ -809,8 +889,6 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
             <div
               className="nari-mega-menu"
               style={{
-                display: "grid",
-                gridTemplateColumns: "250px 1fr 270px",
                 background: "#ffffff",
                 borderRadius: "0 0 8px 8px",
                 boxShadow: "0 14px 36px rgba(0,0,0,0.18)",
@@ -880,11 +958,9 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
               {/* Center Column: Subcategory & Service Groups for Hovered Root Category */}
               {activeCategory && (
                 <div
+                  className="nari-mega-menu-sub"
                   style={{
                     padding: "16px 20px",
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
                   }}
                 >
                   <div>
@@ -1018,6 +1094,7 @@ export function Header({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesStat
               {/* Right Column: Featured Brand Logos for Hovered Category */}
               {activeCategory && (
                 <div
+                  className="nari-mega-menu-promo"
                   style={{
                     background: "#fcfdfd",
                     borderLeft: "1px solid #e5e7eb",

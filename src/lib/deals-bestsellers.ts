@@ -180,6 +180,24 @@ export function getDealsSnapshot(
 export function getDealCategories(
   liveCatalog: LiveCatalogOverridesState = getStaticCatalogOverrides()
 ): DealCategoryOption[] {
+  const deals = getDealsSnapshot(liveCatalog);
+
+  if (liveCatalog.source === "postgres" && liveCatalog.references?.categories?.length) {
+    const pgFilters: DealCategoryOption[] = [
+      { label: "Tất cả", id: "", slug: "", count: deals.length },
+    ];
+    for (const cat of liveCatalog.references.categories) {
+      const count = deals.filter((d) => matchesCategory(d.category, cat.slug)).length;
+      pgFilters.push({
+        label: cat.label,
+        id: cat.slug,
+        slug: cat.slug,
+        count,
+      });
+    }
+    return pgFilters;
+  }
+
   const baseFilters: DealCategoryOption[] = [
     { label: "Tất cả", id: "", slug: "" },
     { label: "Chăm Sóc Cá Nhân", id: "2049", slug: "cham-soc-ca-nhan-c2049.html" },
@@ -195,7 +213,6 @@ export function getDealCategories(
     { label: "Sản Phẩm Cho Bé", id: "2497", slug: "san-pham-cho-be-c2497.html" },
   ];
 
-  const deals = getDealsSnapshot(liveCatalog);
   return baseFilters.map((filter) => {
     const count =
       filter.id === ""

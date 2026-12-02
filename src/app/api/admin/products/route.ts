@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { authorizeCatalogRequest } from "@/lib/server/catalog-admin-access";
 import { CatalogInputError, createCatalogAdminService } from "@/lib/server/catalog-admin-service";
+import { invalidateStorefrontCatalogCache } from "@/lib/server/live-catalog-store";
 import { getPostgresDatabase } from "@/lib/server/postgres-database";
 import { sessionResponse } from "@/lib/server/supabase-session";
 import { readBoundedRequestBody, RequestBodyLimitError } from "@/lib/server/bounded-request-body";
@@ -18,7 +19,9 @@ async function handle(request: NextRequest) {
     const raw = new TextDecoder().decode(await readBoundedRequestBody(request, 512 * 1024));
     let body: unknown;
     try { body = JSON.parse(raw); } catch { throw new CatalogInputError("INVALID_JSON"); }
-    return sessionResponse(access.template, { ok: true, ...await service.mutate(body) });
+    const mutated = await service.mutate(body);
+    invalidateStorefrontCatalogCache();
+    return sessionResponse(access.template, { ok: true, ...mutated });
   } catch (error) {
     if (error instanceof RequestBodyLimitError) return sessionResponse(access.template, { ok: false, code: "INPUT_TOO_LARGE" }, 413);
     const code = error instanceof Error ? error.message : "";

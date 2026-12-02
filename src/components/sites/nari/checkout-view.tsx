@@ -16,11 +16,13 @@ import {
   X,
   BookUser,
 } from "lucide-react";
-import { readCart } from "@/lib/cart";
+import { cartItemKey, readCart, saveCart } from "@/lib/cart";
 import { money, findCatalogProduct } from "@/lib/catalog";
 import {
   calculateShippingFee,
   DEFAULT_SHIPPING_FEE,
+  doesBranchMatchProvince,
+  evaluateNariNowEligibility,
   NARINOW_FREE_SHIPPING_THRESHOLD,
   STANDARD_FREE_SHIPPING_THRESHOLD,
   type DeliveryType,
@@ -219,6 +221,16 @@ function formatVoucherBenefit(voucher: PublicVoucherItem): string {
   return `Giảm ${money(voucher.discountValue)}`;
 }
 
+function findMatchingBranchForProvince(
+  branches: StoreBranchInfo[],
+  provinceName: string,
+): StoreBranchInfo | null {
+  if (!provinceName.trim() || branches.length === 0) return null;
+  return (
+    branches.find((branch) => doesBranchMatchProvince(branch.city, provinceName)) ?? null
+  );
+}
+
 function getInitialAddressState() {
   const loc = readLocation();
   if (loc && loc.province) {
@@ -312,22 +324,30 @@ export function CheckoutView({
 
   const [initialAddr] = useState(getInitialAddressState);
 
-  const [branchId, setBranchId] = useState<string>(() => branches[0]?.id ?? "");
+  const [branchId, setBranchId] = useState<string>(() => {
+    const matched = findMatchingBranchForProvince(branches, initialAddr.province);
+    return matched?.id ?? branches[0]?.id ?? "";
+  });
   const [selectedProvince, setSelectedProvince] = useState<string>(initialAddr.province);
   const [selectedDistrict, setSelectedDistrict] = useState<string>(initialAddr.district);
   const [streetAddress, setStreetAddress] = useState<string>(initialAddr.streetOrWard);
   const [manualAddressMode, setManualAddressMode] = useState<boolean>(initialAddr.manualMode);
   const [manualAddress, setManualAddress] = useState<string>(initialAddr.manualAddress);
   const [deliveryType, setDeliveryType] = useState<DeliveryType>(() => {
-    if (initialAddr.manualMode) return "Tiêu chuẩn";
-    if (
-      initialAddr.province &&
-      initialAddr.district &&
-      !isNariNowDistrict(initialAddr.province, initialAddr.district)
-    ) {
-      return "Tiêu chuẩn";
-    }
-    return "NariNow 2H";
+    const initialProvinceRec = VIETNAM_LOCATIONS.find((p) => p.name === initialAddr.province);
+    const eligibility = evaluateNariNowEligibility({
+      province: initialAddr.province,
+      district: initialAddr.district,
+      manualAddressMode: initialAddr.manualMode,
+      branches,
+      isDistrictEligible:
+        Boolean(initialAddr.province && initialAddr.district) &&
+        isNariNowDistrict(initialAddr.province, initialAddr.district),
+      provinceHasAnyEligibleDistrict: initialProvinceRec
+        ? initialProvinceRec.districts.some((d) => d.isNariNowEligible)
+        : undefined,
+    });
+    return eligibility.eligible ? "NariNow 2H" : "Tiêu chuẩn";
   });
 
   const [savedAddresses, setSavedAddresses] = useState<SavedCustomerAddress[]>([]);
@@ -341,7 +361,9 @@ export function CheckoutView({
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [recipientEmail, setRecipientEmail] = useState("");
   const [note, setNote] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [payment, setPayment] = useState("cod");
   const [review, setReview] = useState(false);
   const [savedLoc, setSavedLoc] = useState<LocationSelection | null>(() => readLocation());
@@ -356,17 +378,26 @@ export function CheckoutView({
     VIETNAM_LOCATIONS.find((prov) => prov.name === selectedProvince) ?? null;
   const availableDistricts = selectedProvinceRecord?.districts ?? [];
   const hasStructuredRegion = !manualAddressMode && Boolean(selectedProvince);
-  const regionNariNowStatus: "eligible" | "standard-only" | "unknown" = manualAddressMode
-    ? "standard-only"
-    : selectedProvince && selectedDistrict
-      ? isNariNowDistrict(selectedProvince, selectedDistrict)
-        ? "eligible"
-        : "standard-only"
-      : selectedProvince
-        ? selectedProvinceRecord?.districts.some((d) => d.isNariNowEligible)
-          ? "unknown"
-          : "standard-only"
-        : "unknown";
+  const nariNowEligibility = evaluateNariNowEligibility({
+    province: selectedProvince,
+    district: selectedDistrict,
+    manualAddressMode,
+    branches,
+    isDistrictEligible:
+      Boolean(selectedProvince && selectedDistrict) &&
+      isNariNowDistrict(selectedProvince, selectedDistrict),
+    provinceHasAnyEligibleDistrict: selectedProvinceRecord
+      ? selectedProvinceRecord.districts.some((d) => d.isNariNowEligible)
+      : undefined,
+  });
+  const isNariNowAvailable = nariNowEligibility.eligible;
+  const effectiveDeliveryType: DeliveryType = isNariNowAvailable ? deliveryType : "Tiêu chuẩn";
+  const regionNariNowStatus: "eligible" | "standard-only" | "unknown" =
+    nariNowEligibility.reason === "eligible"
+      ? "eligible"
+      : nariNowEligibility.reason === "unknown"
+        ? "unknown"
+        : "standard-only";
 
   const composedShippingAddress = manualAddressMode
     ? manualAddress.trim()
@@ -379,7 +410,7 @@ export function CheckoutView({
     ? Math.min(subtotal, Math.max(0, appliedVoucher.discountAmount))
     : 0;
   const estimatedShippingFee =
-    rows.length > 0 ? calculateShippingFee(subtotal, deliveryType) : 0;
+    rows.length > 0 ? calculateShippingFee(subtotal, effectiveDeliveryType) : 0;
   const estimatedTotal = Math.max(0, subtotal - discountAmount) + estimatedShippingFee;
 
   useEffect(() => {
@@ -388,11 +419,12 @@ export function CheckoutView({
     cart,
     name,
     phone,
+    recipientEmail,
     composedShippingAddress,
     note,
     payment,
     branchId,
-    deliveryType,
+    effectiveDeliveryType,
     appliedVoucher?.code,
   ]);
 
@@ -546,8 +578,23 @@ export function CheckoutView({
     setManualAddressMode(false);
     setSelectedProvince(value);
     setSelectedDistrict("");
+    setFieldErrors((prev) => ({ ...prev, province: "", district: "" }));
+    const matchedBranch = findMatchingBranchForProvince(branches, value);
+    if (matchedBranch) {
+      setBranchId(matchedBranch.id);
+    }
     const prov = VIETNAM_LOCATIONS.find((item) => item.name === value);
-    if (prov && !prov.districts.some((d) => d.isNariNowEligible)) {
+    const nextEligibility = evaluateNariNowEligibility({
+      province: value,
+      district: "",
+      manualAddressMode: false,
+      branches,
+      isDistrictEligible: false,
+      provinceHasAnyEligibleDistrict: prov
+        ? prov.districts.some((d) => d.isNariNowEligible)
+        : undefined,
+    });
+    if (!nextEligibility.eligible) {
       setDeliveryType("Tiêu chuẩn");
     }
   }
@@ -555,7 +602,16 @@ export function CheckoutView({
   function handleDistrictChange(value: string) {
     setSelectedSavedAddressId("");
     setSelectedDistrict(value);
-    if (selectedProvince && value && !isNariNowDistrict(selectedProvince, value)) {
+    setFieldErrors((prev) => ({ ...prev, district: "" }));
+    const nextEligibility = evaluateNariNowEligibility({
+      province: selectedProvince,
+      district: value,
+      manualAddressMode: false,
+      branches,
+      isDistrictEligible:
+        Boolean(selectedProvince && value) && isNariNowDistrict(selectedProvince, value),
+    });
+    if (!nextEligibility.eligible) {
       setDeliveryType("Tiêu chuẩn");
     }
   }
@@ -643,11 +699,41 @@ export function CheckoutView({
     event.preventDefault();
     if (submitting || !rows.length) return;
 
-    if (!composedShippingAddress) {
-      setSubmitError("Vui lòng nhập đầy đủ địa chỉ nhận hàng.");
+    const nextErrors: Record<string, string> = {};
+    if (!name.trim()) {
+      nextErrors.name = "Vui lòng nhập họ và tên người nhận.";
+    }
+    const normalizedPhone = phone.trim();
+    if (!normalizedPhone) {
+      nextErrors.phone = "Vui lòng nhập số điện thoại nhận hàng.";
+    } else if (!/^0\d{9}$/.test(normalizedPhone)) {
+      nextErrors.phone = "Số điện thoại phải gồm đúng 10 chữ số và bắt đầu bằng số 0.";
+    }
+    const trimmedEmail = recipientEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextErrors.email = "Email không đúng định dạng (ví dụ: ten@email.com).";
+    }
+    if (!manualAddressMode) {
+      if (!selectedProvince.trim()) {
+        nextErrors.province = "Vui lòng chọn Tỉnh / Thành phố.";
+      }
+      if (selectedProvince.trim() && !selectedDistrict.trim()) {
+        nextErrors.district = "Vui lòng chọn Quận / Huyện.";
+      }
+      if (!streetAddress.trim()) {
+        nextErrors.address = "Vui lòng nhập số nhà, tên đường, phường/xã.";
+      }
+    } else if (!manualAddress.trim()) {
+      nextErrors.address = "Vui lòng nhập đầy đủ địa chỉ nhận hàng.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setSubmitError("Vui lòng kiểm tra và điền đầy đủ thông tin nhận hàng bên dưới.");
       return;
     }
 
+    setFieldErrors({});
     setSubmitting(true);
     setSubmitError("");
     setReview(false);
@@ -665,11 +751,12 @@ export function CheckoutView({
         },
         body: JSON.stringify({
           branchId: branchId || undefined,
-          recipientName: name,
-          recipientPhone: phone,
+          recipientName: name.trim(),
+          recipientPhone: normalizedPhone,
+          recipientEmail: trimmedEmail || undefined,
           shippingAddress: composedShippingAddress,
           note,
-          deliveryType,
+          deliveryType: effectiveDeliveryType,
           paymentMethod: payment,
           voucherCode: appliedVoucher?.code || undefined,
           items: rows.map((row) => ({
@@ -720,13 +807,13 @@ export function CheckoutView({
 
       setSubmittedSummary({
         orderCode: returnedCode,
-        recipientName: name,
-        recipientPhone: phone,
+        recipientName: name.trim(),
+        recipientPhone: normalizedPhone,
         shippingAddress: composedShippingAddress,
         branchName: selectedBranch
           ? `${selectedBranch.name} (${selectedBranch.district}, ${selectedBranch.city})`
           : "",
-        deliveryType,
+        deliveryType: effectiveDeliveryType,
         note,
         paymentMethod: payment,
         totalAmount: serverTotal,
@@ -735,8 +822,8 @@ export function CheckoutView({
         vietQr,
       });
 
-      localStorage.removeItem("nari-cart");
-      window.dispatchEvent(new Event("demo-cart-change"));
+      saveCart([], { skipServerSync: true });
+      void fetch("/api/customer/cart", { method: "DELETE" }).catch(() => {});
       idempotencyKeyRef.current = null;
       setCreatedOrderCode(returnedCode);
       setReview(true);
@@ -795,7 +882,7 @@ export function CheckoutView({
         ) : !review ? (
           <div className="cart-layout">
             <div>
-              <form id="checkout-form" className="cart-box checkout-form" onSubmit={submit}>
+              <form id="checkout-form" className="cart-box checkout-form" onSubmit={submit} noValidate>
                 <h2>Thông tin nhận hàng</h2>
                 <p className="checkout-note">
                   Giá, mã ưu đãi và tồn kho được xác thực trực tiếp từ máy chủ khi xác nhận đơn hàng.
@@ -876,9 +963,18 @@ export function CheckoutView({
                     autoComplete="name"
                     placeholder="Nhập họ và tên"
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: "" }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.name)}
                     required
                   />
+                  {fieldErrors.name && (
+                    <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                      {fieldErrors.name}
+                    </span>
+                  )}
                 </label>
                 <label>
                   Số điện thoại{" "}
@@ -889,11 +985,40 @@ export function CheckoutView({
                     autoComplete="tel"
                     placeholder="Nhập số điện thoại (10 chữ số)"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      if (fieldErrors.phone) setFieldErrors((prev) => ({ ...prev, phone: "" }));
+                    }}
                     pattern="0[0-9]{9}"
                     title="Nhập 10 chữ số bắt đầu bằng 0"
+                    aria-invalid={Boolean(fieldErrors.phone)}
                     required
                   />
+                  {fieldErrors.phone && (
+                    <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                      {fieldErrors.phone}
+                    </span>
+                  )}
+                </label>
+                <label>
+                  Email nhận thông báo đơn hàng <span className="font-normal text-[#6e5a4f]">(tùy chọn)</span>{" "}
+                  <input
+                    name="recipientEmail"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="Nhập email để nhận xác nhận & tiến độ giao hàng..."
+                    value={recipientEmail}
+                    onChange={(e) => {
+                      setRecipientEmail(e.target.value);
+                      if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: "" }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                  />
+                  {fieldErrors.email && (
+                    <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                      {fieldErrors.email}
+                    </span>
+                  )}
                 </label>
 
                 <div className="my-3 rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/60 p-3.5">
@@ -933,6 +1058,11 @@ export function CheckoutView({
                               Tỉnh / Thành khác (nhập thủ công)
                             </option>
                           </select>
+                          {fieldErrors.province && (
+                            <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                              {fieldErrors.province}
+                            </span>
+                          )}
                         </label>
 
                         <label style={{ margin: 0 }}>
@@ -952,10 +1082,19 @@ export function CheckoutView({
                             {availableDistricts.map((dist) => (
                               <option key={dist.name} value={dist.name}>
                                 {dist.name}
-                                {dist.isNariNowEligible ? " (NariNow 2H)" : ""}
+                                {dist.isNariNowEligible &&
+                                (branches.length === 0 ||
+                                  Boolean(findMatchingBranchForProvince(branches, selectedProvince)?.supportsNowfree2h))
+                                  ? " (NariNow 2H)"
+                                  : ""}
                               </option>
                             ))}
                           </select>
+                          {fieldErrors.district && (
+                            <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                              {fieldErrors.district}
+                            </span>
+                          )}
                         </label>
                       </div>
 
@@ -964,11 +1103,20 @@ export function CheckoutView({
                         <input
                           name="address"
                           autoComplete="street-address"
-                          placeholder="Ví dụ: 71 Hoàng Hoa Thám, Phường 13..."
+                          placeholder="Ví dụ: 88 Đồng Khởi, Phường Bến Nghé..."
                           value={streetAddress}
-                          onChange={(e) => setStreetAddress(e.target.value)}
+                          onChange={(e) => {
+                            setStreetAddress(e.target.value);
+                            if (fieldErrors.address) setFieldErrors((prev) => ({ ...prev, address: "" }));
+                          }}
+                          aria-invalid={Boolean(fieldErrors.address)}
                           required
                         />
+                        {fieldErrors.address && (
+                          <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                            {fieldErrors.address}
+                          </span>
+                        )}
                       </label>
                     </div>
                   ) : (
@@ -979,9 +1127,18 @@ export function CheckoutView({
                         autoComplete="street-address"
                         placeholder="Nhập đầy đủ địa chỉ nhận hàng..."
                         value={manualAddress}
-                        onChange={(e) => setManualAddress(e.target.value)}
+                        onChange={(e) => {
+                          setManualAddress(e.target.value);
+                          if (fieldErrors.address) setFieldErrors((prev) => ({ ...prev, address: "" }));
+                        }}
+                        aria-invalid={Boolean(fieldErrors.address)}
                         required
                       />
+                      {fieldErrors.address && (
+                        <span role="alert" className="mt-1 block text-xs font-medium text-red-700">
+                          {fieldErrors.address}
+                        </span>
+                      )}
                     </label>
                   )}
 
@@ -999,9 +1156,11 @@ export function CheckoutView({
                     <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#e6d5c5] bg-[#f6ece3] px-2.5 py-1.5 text-[11px] text-[#3d2e24]">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#b86b4b]" />
                       <span>
-                        {manualAddressMode
+                        {nariNowEligibility.reason === "manual-address"
                           ? "Đang nhập địa chỉ thủ công — hệ thống mặc định Giao hàng tiêu chuẩn (2 - 4 ngày)."
-                          : `Khu vực ${selectedDistrict ? `${selectedDistrict}, ` : ""}${selectedProvince} nằm ngoài vùng phủ NariNow 2H — đã tự động chuyển sang Giao hàng tiêu chuẩn.`}
+                          : nariNowEligibility.reason === "no-branch-in-province"
+                            ? `Khu vực ${selectedProvince || "đã chọn"} hiện chưa có chi nhánh NariNow 2H — đã tự động chuyển sang Giao hàng tiêu chuẩn (2 - 4 ngày).`
+                            : `Khu vực ${selectedDistrict ? `${selectedDistrict}, ` : ""}${selectedProvince} nằm ngoài vùng phủ NariNow 2H — đã tự động chuyển sang Giao hàng tiêu chuẩn.`}
                       </span>
                     </div>
                   )}
@@ -1044,25 +1203,39 @@ export function CheckoutView({
 
                 <fieldset className="checkout-options">
                   <legend>Phương thức vận chuyển</legend>
-                  <label>
+                  <label
+                    style={!isNariNowAvailable ? { opacity: 0.55, cursor: "not-allowed" } : undefined}
+                    title={
+                      !isNariNowAvailable
+                        ? "Khu vực hiện chưa hỗ trợ giao nhanh NariNow 2H"
+                        : undefined
+                    }
+                  >
                     <input
                       type="radio"
                       name="deliveryType"
                       value="NariNow 2H"
-                      checked={deliveryType === "NariNow 2H"}
-                      onChange={() => setDeliveryType("NariNow 2H")}
+                      checked={effectiveDeliveryType === "NariNow 2H"}
+                      disabled={!isNariNowAvailable}
+                      onChange={() => {
+                        if (isNariNowAvailable) setDeliveryType("NariNow 2H");
+                      }}
                     />
                     <Truck size={16} className="shrink-0 text-[#3d2e24]" />
                     <strong>Giao hàng NariNow 2H</strong>
                     <span
                       style={{
-                        color: "#b86b4b",
+                        color: !isNariNowAvailable ? "#8c7769" : "#b86b4b",
                         marginLeft: "auto",
                         fontWeight: 600,
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {subtotal >= NARINOW_FREE_SHIPPING_THRESHOLD ? "Miễn phí" : money(25000)}
+                      {!isNariNowAvailable
+                        ? "Chưa hỗ trợ khu vực này"
+                        : subtotal >= NARINOW_FREE_SHIPPING_THRESHOLD
+                          ? "Miễn phí"
+                          : money(25000)}
                     </span>
                   </label>
                   <label>
@@ -1070,7 +1243,7 @@ export function CheckoutView({
                       type="radio"
                       name="deliveryType"
                       value="Tiêu chuẩn"
-                      checked={deliveryType === "Tiêu chuẩn"}
+                      checked={effectiveDeliveryType === "Tiêu chuẩn"}
                       onChange={() => setDeliveryType("Tiêu chuẩn")}
                     />
                     <span>Giao hàng tiêu chuẩn (2 - 4 ngày)</span>
@@ -1124,9 +1297,11 @@ export function CheckoutView({
 
               <section className="cart-box checkout-items">
                 <h2>Sản phẩm ({rows.length})</h2>
-                {rows.map(({ product, quantity }) => (
+                {rows.map((row) => {
+                  const { product, quantity } = row;
+                  return (
                   <div
-                    key={product.slug}
+                    key={cartItemKey(row)}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -1158,7 +1333,8 @@ export function CheckoutView({
                       {quantity} × {money(product.price)}
                     </span>
                   </div>
-                ))}
+                  );
+                })}
                 <Link
                   href="/gio-hang"
                   style={{
@@ -1472,6 +1648,10 @@ export function CheckoutView({
                   Ngân hàng: <strong>{submittedSummary.vietQr.bankId}</strong> · STK:{" "}
                   <strong>{submittedSummary.vietQr.accountNo}</strong> · Chủ TK:{" "}
                   <strong>{submittedSummary.vietQr.accountName}</strong>
+                </p>
+                <p style={{ margin: "4px 0 0", fontSize: 12, color: "#3d2e24" }}>
+                  Nội dung CK: <strong>{submittedSummary.orderCode}</strong> · Số tiền:{" "}
+                  <strong style={{ color: "#b86b4b" }}>{money(submittedSummary.totalAmount)}</strong>
                 </p>
               </div>
             )}

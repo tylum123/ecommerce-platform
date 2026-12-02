@@ -11,7 +11,6 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  ExternalLink,
   FileCheck,
   Loader2,
   Package,
@@ -372,14 +371,12 @@ export function WarrantyView() {
                 <Phone className="h-3.5 w-3.5" /> Hotline: 1800 6324 (Miễn phí)
               </span>
               <span>·</span>
-              <a
-                href="https://narihome.io.vn/bao-hanh"
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href="/tra-cuu-don-hang"
                 className="flex items-center gap-1 text-[#f6ece3] hover:underline"
               >
-                Cổng bảo hành chính thức <ExternalLink className="h-3 w-3" />
-              </a>
+                Tra cứu đơn hàng <ChevronRight className="h-3 w-3" />
+              </Link>
             </div>
           </div>
         </section>

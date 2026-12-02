@@ -9,6 +9,16 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Khôi phục mật khẩu",
   robots: { index: false, follow: false },
+  alternates: {
+    canonical: "/khoi-phuc-mat-khau",
+  },
+  openGraph: {
+    type: "website",
+    locale: "vi_VN",
+    siteName: "Nari Home",
+    url: "/khoi-phuc-mat-khau",
+    title: "Khôi phục mật khẩu | Nari Home",
+  },
 };
 
 export default async function KhoiPhucMatKhauPage({

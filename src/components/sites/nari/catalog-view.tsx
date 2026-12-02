@@ -28,6 +28,7 @@ import {
 } from "@/lib/catalog";
 import dynamic from "next/dynamic";
 import { ProductCard } from "@/components/sites/nari/product-card";
+import { WishlistButton } from "@/components/sites/nari/wishlist-button";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 import { getRichProductDetail } from "@/lib/product-details";
 
@@ -102,13 +103,15 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
 
   // Dynamic facets filter (PostgreSQL dynamic facets or legacy category facets)
   const [selectedFacets, setSelectedFacets] = useState<Record<string, string[]>>({});
-  const facetGroups = useMemo(
-    () =>
+  const facetGroups = useMemo(() => {
+    const rawGroups =
       liveCatalog?.source === "postgres"
         ? buildDynamicPostgresFacets(all, liveCatalog)
-        : getCategoryFacets(slug, all),
-    [slug, liveCatalog, all],
-  );
+        : getCategoryFacets(slug, all);
+    return rawGroups.filter(
+      (group) => group.key !== "filter_brand" && group.key !== "filter_price",
+    );
+  }, [slug, liveCatalog, all]);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const available = useMemo(() => [...new Set(all.map((p) => p.brand))], [all]);
 
@@ -586,7 +589,7 @@ export function CategoryView({ slug, liveCatalog }: { slug: string; liveCatalog?
                   Sắp xếp
                 </span>
                 {[
-                  ["snapshot", "Thứ tự dữ liệu"],
+                  ["snapshot", "Nổi bật"],
                   ["low", "Giá thấp đến cao"],
                   ["high", "Giá cao đến thấp"],
                   ["discount", "Giảm nhiều"],
@@ -861,6 +864,9 @@ export function ProductView({
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [branchStock, setBranchStock] =
     useState<ProductBranchStockSummary | null>(null);
+  const [branchStockStatus, setBranchStockStatus] = useState<
+    "loading" | "ready" | "unavailable"
+  >("loading");
   const [showBranchModal, setShowBranchModal] = useState(false);
 
   useEffect(() => {
@@ -871,23 +877,36 @@ export function ProductView({
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  const productSlug = p?.slug ?? "";
+
   useEffect(() => {
-    if (!p) return;
+    if (!productSlug) return;
     let active = true;
-    fetch(`/api/ui-config?slug=${encodeURIComponent(p.slug)}`)
+    const controller = new AbortController();
+    fetch(`/api/ui-config?slug=${encodeURIComponent(productSlug)}`, {
+      signal: controller.signal,
+    })
       .then((res) => (res.ok ? res.json() : null))
-      .then((json: { branchStock?: ProductBranchStockSummary } | null) => {
-        if (active && json?.branchStock) {
+      .then((json: { branchStock?: ProductBranchStockSummary | null } | null) => {
+        if (!active) return;
+        if (json?.branchStock && json.branchStock.branches.length > 0) {
           setBranchStock(json.branchStock);
+          setBranchStockStatus("ready");
+        } else {
+          setBranchStock(null);
+          setBranchStockStatus("unavailable");
         }
       })
       .catch(() => {
-        // Fallback handled gracefully
+        if (!active) return;
+        setBranchStock(null);
+        setBranchStockStatus("unavailable");
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [p]);
+  }, [productSlug]);
 
   if (!p) {
     return (
@@ -944,13 +963,16 @@ export function ProductView({
     setAdded(true);
   };
 
+  const stickyImage = activeVariant?.imageUrl || galleryImages[activeImageIdx] || p.image;
+
   return (
-    <>
+    <div className="pdp-page-wrapper">
       <Header liveCatalog={liveCatalog} />
 
       {/* Sticky Top Product Bar on Scroll (Scraped from 05-product-detail-scrolled.png) */}
       {showStickyBar && (
         <div
+          className="pdp-sticky-top-bar"
           style={{
             position: "fixed",
             top: 0,
@@ -981,9 +1003,9 @@ export function ProductView({
                 flex: 1,
               }}
             >
-              {p.image && (
+              {stickyImage && (
                 <Image
-                  src={p.image}
+                  src={stickyImage}
                   alt={p.name}
                   width={42}
                   height={42}
@@ -1011,10 +1033,15 @@ export function ProductView({
                 >
                   {p.name}
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                   <strong style={{ fontSize: 14, color: "#b86b4b" }}>
                     {money(computedPrice)}
                   </strong>
+                  {activeVariant && (
+                    <span style={{ fontSize: 11, color: "#6e5a4f", fontWeight: 600 }}>
+                      {activeVariant.variantLabel}
+                    </span>
+                  )}
                   <span style={{ fontSize: 11, color: "#3d2e24" }}>
                     Thương hiệu: <b>{p.brand}</b>
                   </span>
@@ -1049,7 +1076,8 @@ export function ProductView({
                   gap: 6,
                 }}
               >
-                <ShoppingCart size={15} /> THÊM VÀO GIỎ HÀNG
+                <ShoppingCart size={15} />{" "}
+                {quantity > 1 ? `THÊM ${quantity} VÀO GIỎ HÀNG` : "THÊM VÀO GIỎ HÀNG"}
               </button>
             </div>
           </div>
@@ -1343,18 +1371,25 @@ export function ProductView({
               <b>Số lượng:</b>
               <button
                 type="button"
+                aria-label="Giảm số lượng"
+                disabled={quantity <= 1}
                 onClick={() => setQuantity(Math.max(1, quantity - 1))}
               >
                 −
               </button>
               <span>{quantity}</span>
-              <button type="button" onClick={() => setQuantity(quantity + 1)}>
+              <button
+                type="button"
+                aria-label="Tăng số lượng"
+                disabled={quantity >= 99}
+                onClick={() => setQuantity(Math.min(99, quantity + 1))}
+              >
                 +
               </button>
 
               <button
                 type="button"
-                disabled={!branchStock}
+                disabled={branchStockStatus !== "ready" || !branchStock}
                 onClick={() => setShowBranchModal((prev) => !prev)}
                 style={{
                   marginLeft: 8,
@@ -1366,17 +1401,23 @@ export function ProductView({
                   border: "1px solid #d4beaa",
                   borderRadius: 4,
                   padding: "5px 10px",
+                  height: "auto",
+                  minHeight: 32,
                   fontSize: 12,
                   fontWeight: 700,
-                  cursor: "pointer",
+                  lineHeight: 1.35,
+                  textAlign: "left",
+                  cursor: branchStockStatus === "ready" && branchStock ? "pointer" : "default",
                 }}
               >
-                <MapPin size={14} />
-                {branchStock
+                <MapPin size={14} style={{ flexShrink: 0 }} />
+                {branchStockStatus === "ready" && branchStock
                   ? branchStock.branchesWithStockCount > 0
                     ? `Còn ${branchStock.branchesWithStockCount}/${branchStock.branches.length} chi nhánh có hàng (${branchStock.availableStock} SP)`
                     : "Tạm hết hàng tại các chi nhánh"
-                  : "Đang cập nhật tồn kho chi nhánh"}
+                  : branchStockStatus === "unavailable"
+                    ? "Tồn kho chi nhánh đang được cập nhật — gọi 1800 6324 để kiểm tra nhanh."
+                    : "Đang cập nhật tồn kho chi nhánh"}
               </button>
             </div>
 
@@ -1483,6 +1524,7 @@ export function ProductView({
               >
                 MUA NGAY NARINOW 2H
               </Link>
+              <WishlistButton slug={p.slug} productName={p.name} variant="button" />
             </div>
 
             {added && (
@@ -1499,7 +1541,7 @@ export function ProductView({
                 <Truck /> Giao nhanh 2H NariNow
               </p>
               <p>
-                <ShieldCheck /> Đền bù 100% nếu phát hiện hàng giả
+                <ShieldCheck /> Đền bù 200% nếu phát hiện hàng giả
               </p>
               <p>
                 <RotateCcw /> Đổi trả trong 30 ngày
@@ -1944,7 +1986,7 @@ export function ProductView({
             {money(computedPrice)}
           </div>
           <div style={{ fontSize: 11, color: "#6e5a4f", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 130 }}>
-            {p.brand}
+            {activeVariant ? `${p.brand} · ${activeVariant.variantLabel}` : p.brand}
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
@@ -1980,6 +2022,6 @@ export function ProductView({
         </div>
       </div>
       <Footer />
-    </>
+    </div>
   );
 }

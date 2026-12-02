@@ -23,6 +23,8 @@ import {
 import { AUTH_CHANGE_EVENT, clearAuthSession } from "@/lib/auth";
 import { logoutProviderSession, type SessionCapabilities } from "@/lib/session-capabilities";
 
+const GOOGLE_OAUTH_ENABLED = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
+
 export function AccountDialog({
   onClose,
   capabilities,
@@ -65,12 +67,13 @@ export function AccountDialog({
         return;
       }
       clearAuthSession();
-      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
       setPassword("");
-      setStatusMessage("Đăng nhập thành công! Đang cập nhật phiên...");
-      setTimeout(() => {
-        dialog.current?.close();
-      }, 450);
+      if (dialog.current?.open) {
+        dialog.current.close();
+      } else {
+        onClose();
+      }
+      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
     } catch {
       setErrorMessage("Không thể kết nối máy chủ. Vui lòng thử lại.");
     } finally {
@@ -150,7 +153,7 @@ export function AccountDialog({
         }
       }}
       aria-labelledby="account-dialog-title"
-      className="fixed inset-0 m-auto w-[calc(100%-1.5rem)] max-w-md overflow-hidden rounded-2xl border border-[#e6d5c5] bg-white p-0 text-[#1e1b18] shadow-[0_24px_70px_rgba(30,27,24,0.28)] backdrop:bg-[#1e1b18]/65 backdrop:backdrop-blur-[3px]"
+      className="fixed inset-0 m-auto max-h-[90vh] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white p-0 text-[#1e1b18] shadow-[0_24px_70px_rgba(30,27,24,0.28)] backdrop:bg-[#1e1b18]/65 backdrop:backdrop-blur-[3px]"
     >
       {/* Luxury Espresso Header */}
       <div className="relative bg-gradient-to-br from-[#3d2e24] via-[#2f231b] to-[#1e1b18] px-6 py-5 text-[#faf5f0]">
@@ -346,45 +349,49 @@ export function AccountDialog({
               </button>
             </form>
 
-            <div className="relative my-3.5">
-              <div className="absolute inset-0 flex items-center" aria-hidden="true">
-                <div className="w-full border-t border-[#e6d5c5]" />
-              </div>
-              <div className="relative flex justify-center text-[11px]">
-                <span className="bg-white px-3 text-[#7c685c]">hoặc</span>
-              </div>
-            </div>
+            {GOOGLE_OAUTH_ENABLED && (
+              <>
+                <div className="relative my-3.5">
+                  <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                    <div className="w-full border-t border-[#e6d5c5]" />
+                  </div>
+                  <div className="relative flex justify-center text-[11px]">
+                    <span className="bg-white px-3 text-[#7c685c]">hoặc</span>
+                  </div>
+                </div>
 
-            <button
-              type="button"
-              disabled={busy || googleBusy}
-              onClick={() => void handleGoogleLogin()}
-              className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#e6d5c5] bg-white px-4 py-2.5 text-sm font-semibold text-[#3d2e24] transition hover:border-[#b86b4b] hover:bg-[#faf5f0] disabled:opacity-60"
-            >
-              {googleBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin text-[#b86b4b]" aria-hidden="true" />
-              ) : (
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45c-.28 1.48-1.12 2.74-2.38 3.58v2.98h3.85c2.25-2.07 3.57-5.12 3.57-8.59z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.85-2.98c-1.07.72-2.44 1.15-4.1 1.15-3.15 0-5.82-2.13-6.77-4.99H1.25v3.08C3.23 21.29 7.3 24 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.23 14.27A7.2 7.2 0 0 1 4.85 12c0-.79.14-1.56.38-2.27V6.65H1.25A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.25 5.35l3.98-3.08z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0 7.3 0 3.23 2.71 1.25 6.65l3.98 3.08c.95-2.86 3.62-4.98 6.77-4.98z"
-                  />
-                </svg>
-              )}
-              <span>{googleBusy ? "Đang chuyển hướng Google..." : "Tiếp tục với Google"}</span>
-            </button>
+                <button
+                  type="button"
+                  disabled={busy || googleBusy}
+                  onClick={() => void handleGoogleLogin()}
+                  className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#e6d5c5] bg-white px-4 py-2.5 text-sm font-semibold text-[#3d2e24] transition hover:border-[#b86b4b] hover:bg-[#faf5f0] disabled:opacity-60"
+                >
+                  {googleBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#b86b4b]" aria-hidden="true" />
+                  ) : (
+                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45c-.28 1.48-1.12 2.74-2.38 3.58v2.98h3.85c2.25-2.07 3.57-5.12 3.57-8.59z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.85-2.98c-1.07.72-2.44 1.15-4.1 1.15-3.15 0-5.82-2.13-6.77-4.99H1.25v3.08C3.23 21.29 7.3 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.23 14.27A7.2 7.2 0 0 1 4.85 12c0-.79.14-1.56.38-2.27V6.65H1.25A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.25 5.35l3.98-3.08z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0 7.3 0 3.23 2.71 1.25 6.65l3.98 3.08c.95-2.86 3.62-4.98 6.77-4.98z"
+                      />
+                    </svg>
+                  )}
+                  <span>{googleBusy ? "Đang chuyển hướng Google..." : "Tiếp tục với Google"}</span>
+                </button>
+              </>
+            )}
 
             <div className="mt-4 flex items-center justify-between border-t border-[#efe2d4] pt-4 text-xs">
               <span className="text-[#6e5a4f]">

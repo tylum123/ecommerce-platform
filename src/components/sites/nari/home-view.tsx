@@ -7,7 +7,6 @@ import { Footer } from "@/components/sites/nari/footer";
 import { ProductCard } from "@/components/sites/nari/product-card";
 import Link from "next/link";
 import { categories as snapshotCategoryRoutes, getFeaturedProducts, categoryProducts as snapshotCategoryProducts, money, type Product } from "@/lib/catalog";
-import { readCart } from "@/lib/cart";
 import type { LiveCatalogOverridesState } from "@/lib/live-catalog";
 import {
   handleSmoothImageError,
@@ -17,13 +16,11 @@ import {
 import {
   ShoppingCart,
   User,
-  UserRound,
   MapPin,
   ChevronLeft,
   ChevronRight,
   Gift,
   Heart,
-  X,
   TrendingUp,
   Crown,
   Smartphone,
@@ -88,7 +85,7 @@ const defaultHeroSlides = [
     badge: "NARI DEALS",
     title: "SIÊU SALE LIÊN HOÀN",
     subtitle: "Khơi nguồn vẻ đẹp - Kiến tạo khí chất",
-    href: "#flash",
+    href: "/deals-dang-dien-ra.html",
     themeClass: "hero-1",
   },
   {
@@ -112,18 +109,9 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
     ? liveCatalog.banners.heroSlides.map((item) => ({ ...item, type: "image" as const }))
     : isPostgres ? [] : defaultHeroSlides;
   const [visibleCount, setVisibleCount] = useState(12);
-  const [cart, setCart] = useState(0);
-  const [panel, setPanel] = useState<"cart" | "account" | "location" | null>(null);
   const [slide, setSlide] = useState(0);
   const [tab, setTab] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
-
-  useEffect(() => {
-    const refresh = () => setCart(readCart().reduce((sum, item) => sum + item.quantity, 0));
-    refresh();
-    window.addEventListener("demo-cart-change", refresh);
-    return () => window.removeEventListener("demo-cart-change", refresh);
-  }, []);
 
   useEffect(() => {
     const onScroll = () => setShowScrollTop(window.scrollY > 360);
@@ -237,7 +225,7 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
             if (currentSlide.type === "image") {
               return (
                 <div className="hero relative overflow-hidden" style={{ padding: 0 }}>
-                  <Link href={currentSlide.href} className="relative block w-full h-full">
+                  <Link href={currentSlide.href} className="hero-slide-link relative block w-full h-full">
                     <Image
                       src={currentSlide.src}
                       alt={currentSlide.alt}
@@ -501,51 +489,53 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
           )}
         </section>
 
-        <section className="section" id="best">
-          <div className="section-title">
-            <h2>{isPostgres ? "Danh mục nổi bật" : "Bán chạy"}</h2>
-            <Link href={isPostgres ? "/tim-kiem" : "/san-pham-ban-chay.html"}>Xem tất cả ›</Link>
-          </div>
-          <div className="best-grid">
-            {(isPostgres ? categoryRoutes.map(([label]) => label) : best).map((b, i) => {
-              const slug = categoryRoutes.find((x) => x[0] === b)?.[1] ?? "cham-soc-da-mat-c4.html";
-              const bestThumb = categoryProducts(slug).find((p) => p.image)?.image;
-              return (
-                <Link href={`/danh-muc/${slug}`} key={b}>
-                  {bestThumb ? (
-                    <Image
-                      src={bestThumb}
-                      alt={b}
-                      width={70}
-                      height={70}
-                      loading="lazy"
-                      unoptimized
-                      className="nari-smooth-img"
-                      ref={syncCachedImageRef}
-                      onLoad={handleSmoothImageLoad}
-                      onError={handleSmoothImageError}
-                      style={{
-                        width: 70,
-                        height: 70,
-                        borderRadius: "50%",
-                        objectFit: "contain",
-                        background: "#fff",
-                        border: "1px solid #e5e7eb",
-                        padding: 6,
-                      }}
-                    />
-                  ) : (
-                    <span className={`cat-placeholder q${i % 8}`} style={{ fontSize: 18, fontWeight: 700 }}>
-                      {b.slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
-                  {!isPostgres && <small>{(8.4 - i * 0.7).toFixed(1)}M đã bán</small>}
-                  <b>{b}</b>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
+        {(!isPostgres || categoryRoutes.length > 4) && (
+          <section className="section" id="best">
+            <div className="section-title">
+              <h2>{isPostgres ? "Danh mục nổi bật" : "Bán chạy"}</h2>
+              <Link href={isPostgres ? "/tim-kiem" : "/san-pham-ban-chay.html"}>Xem tất cả ›</Link>
+            </div>
+            <div className="best-grid">
+              {(isPostgres ? categoryRoutes.map(([label]) => label) : best).map((b, i) => {
+                const slug = categoryRoutes.find((x) => x[0] === b)?.[1] ?? "cham-soc-da-mat-c4.html";
+                const bestThumb = categoryProducts(slug).find((p) => p.image)?.image;
+                return (
+                  <Link href={`/danh-muc/${slug}`} key={b}>
+                    {bestThumb ? (
+                      <Image
+                        src={bestThumb}
+                        alt={b}
+                        width={70}
+                        height={70}
+                        loading="lazy"
+                        unoptimized
+                        className="nari-smooth-img"
+                        ref={syncCachedImageRef}
+                        onLoad={handleSmoothImageLoad}
+                        onError={handleSmoothImageError}
+                        style={{
+                          width: 70,
+                          height: 70,
+                          borderRadius: "50%",
+                          objectFit: "contain",
+                          background: "#fff",
+                          border: "1px solid #e5e7eb",
+                          padding: 6,
+                        }}
+                      />
+                    ) : (
+                      <span className={`cat-placeholder q${i % 8}`} style={{ fontSize: 18, fontWeight: 700 }}>
+                        {b.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    {!isPostgres && <small>{(8.4 - i * 0.7).toFixed(1)}M đã bán</small>}
+                    <b>{b}</b>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <section className="section">
           <div className="section-title">
@@ -585,37 +575,6 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
         </section>
       </main>
       <Footer />
-      {panel && (
-        <div className="modal-bg" onClick={() => setPanel(null)}>
-          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <button className="close" aria-label="Đóng" onClick={() => setPanel(null)}>
-              <X />
-            </button>
-            {panel === "cart" ? (
-              <>
-                <h2>Giỏ hàng của bạn</h2>
-                <ShoppingCart size={42} />
-                <p>{cart ? `Bạn đã thêm ${cart} sản phẩm.` : "Chưa có sản phẩm trong giỏ hàng."}</p>
-                <Link className="checkout-button" href="/gio-hang">
-                  Xem giỏ hàng
-                </Link>
-              </>
-            ) : panel === "account" ? (
-              <>
-                <h2>Đăng nhập / Đăng ký</h2>
-                <UserRound size={42} />
-                <p>Truy cập cổng khách hàng hoặc quản trị hệ thống.</p>
-              </>
-            ) : (
-              <>
-                <h2>Chọn khu vực của bạn</h2>
-                <MapPin size={42} />
-                <p>Chọn Tỉnh/Thành phố và Quận/Huyện để xem tồn kho 2H.</p>
-              </>
-            )}
-          </div>
-        </div>
-      )}
       <div className="floating">
         {showScrollTop && (
           <button
@@ -629,9 +588,9 @@ export function HomeView({ liveCatalog }: { liveCatalog: LiveCatalogOverridesSta
         <button onClick={() => window.dispatchEvent(new Event("nari-open-account"))} aria-label="Tài khoản">
           <User size={18} />
         </button>
-        <a href="#flash" aria-label="Khuyến mãi">
+        <Link href="/deals-dang-dien-ra.html" prefetch={false} aria-label="Khuyến mãi">
           <Gift size={18} />
-        </a>
+        </Link>
       </div>
     </>
   );

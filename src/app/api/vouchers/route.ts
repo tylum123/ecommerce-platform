@@ -34,7 +34,7 @@ export async function GET() {
     } catch {
       return NextResponse.json(
         { ok: true, vouchers: [], flashSales: [] },
-        { status: 200, headers: { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" } },
+        { status: 200, headers: { "Cache-Control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120" } },
       );
     }
 
@@ -45,7 +45,7 @@ export async function GET() {
 
     return NextResponse.json(
       { ok: true, vouchers, flashSales },
-      { status: 200, headers: { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" } },
+      { status: 200, headers: { "Cache-Control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120" } },
     );
   } catch {
     return NextResponse.json(

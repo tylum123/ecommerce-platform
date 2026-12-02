@@ -1,5 +1,20 @@
 # Báo cáo kiểm tra clone Hasaki
 
+## Checkpoint 02/12/2026 (Wave P6 Live `ae7de6b1` — Vá Vòng Lặp PDP 503, Geo-Fencing Checkout, OAuth Gate, Sitemap PG, Wishlist Storefront & Mobile Polish)
+
+- **Đã đóng & nghiệm thu thực tế bằng Playwright trên `https://narihome.io.vn` (Version `ae7de6b1-32c6-4d6c-add6-a4a9fa318121`, `156/156` test PASS, `0` lỗi lint/typecheck):**
+  - **Ổn định Cloudflare Workers & Chống `503`:** Sửa vòng lặp fetch vô hạn `/api/ui-config?slug=...` trên PDP (`catalog-view.tsx` đổi `[p]` → `[productSlug]`), tắt prefetch burst ở Header/Footer và gộp single-flight `/api/session` — xác nhận live PDP chỉ gọi đúng `1` request `200`, không còn sập `503`.
+  - **Khép kín luồng P0 & BA cốt lõi:** Ẩn nút Google OAuth khi chưa bật `NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED` (chấm dứt crash `HTTP 400`); khóa `NariNow 2H` theo tỉnh có chi nhánh hỗ trợ + thêm ô Email tùy chọn + validation tiếng Việt trên `/thanh-toan`; `sitemap.xml` chỉ còn 26 URL chuẩn PostgreSQL (0 URL rác Hasaki); hết trùng `<title>`; gắn nút Yêu thích (`WishlistButton`) trên `ProductCard` & PDP; `/campaign/wow` bỏ khung giờ giả tĩnh & nối `listActiveFlashSales`.
+  - **UX/UI & Mobile `390px`:** Sửa lệch icon nút `Thêm vào giỏ` ở `/deals`, ẩn thanh cuộn xám nav Mobile, bỏ link `#flash` & nút nổi đè badge `-20%` trên Mobile (`375<=390`), bỏ bộ lọc lặp & đồng nhất đếm SP `Chăm Sóc Da Mặt` (`2` SP), đồng nhất `Đền bù 200%`, không làm mờ mô tả ngắn PDP.
+- **Giữ nguyên theo yêu cầu chủ dự án (xử lý sau khi chuẩn bị thông tin chính thức):** Cập nhật STK VietQR doanh nghiệp thật + webhook thanh toán tự động, và cập nhật Hotline / Địa chỉ / ĐKKD chính thức của Nari Home.
+
+## Checkpoint 01/12/2026 (Wave P5 Live `5442b723` — Đóng Lỗi Cloudflare 1102, Luồng P0 Storefront/Checkout, Mobile 390px & SEO Canonicals)
+
+- **Đã đóng & nghiệm thu live trên `https://narihome.io.vn` (Version `5442b723-fea4-4714-8c45-9c8f741eb5a5`, `146/146` test PASS, `0` lỗi lint/typecheck):**
+  - **Ổn định tải đồng thời Cloudflare Workers:** Thêm cache isolate production `15s` + single-flight coalescing (`live-catalog-store.ts`) + invalidation sau Admin write + `Cache-Control: public, s-maxage=30` cho 7 public read APIs. Kiểm chứng burst 8 luồng đồng thời (32 requests): **32/32 HTTP `200`, `0` lỗi `503 Error 1102`**, độ trễ trung bình giảm xuống **`189ms`** ở wave 2.
+  - **Khép kín luồng Storefront & Checkout P0:** Sửa link `/tai-khoan` 404 trong đánh giá → `/dang-nhap?redirect=...`, xóa đồng bộ giỏ hàng client+server sau đặt hàng (`DELETE /api/customer/cart`), tự chọn chi nhánh theo tỉnh/thành + sao chép nội dung CK VietQR, sửa xung đột hover/click Mega Menu & nạp động `/api/ui-config` (`source: "postgres"`, `https://narihome.io.vn/`), sinh danh mục Deals động từ PostgreSQL, thay link tự tham chiếu ở `/bao-hanh` và PDP.
+  - **Mượt mà Mobile `390px`, Cascade Tailwind v4 & SEO:** Bọc toàn bộ CSS tùy biến trong `@layer components` (`globals.css`), responsive Mega Menu & các lưới sản phẩm/thương hiệu/đánh giá, xử lý chồng lấn `.mobile-product-bar`/toast/`AccountDialog`, reset PDP state bằng `key={slug}`, giới hạn SL `<= 99`, bỏ re-render thừa `HomeView`, và xác minh live **15/15 canonical tự tham chiếu** trên các trang non-home.
+
 ## Checkpoint 01/12/2026 (Wave P4 Live `f3632111` — Đóng Khoảng Cách Biến Thể, Cart Sync, Đổi Điểm, Kiểm Duyệt Phản Hồi, Bestsellers & Hardening)
 
 - **Đã đóng & nghiệm thu live trên `https://narihome.io.vn` (Version `f3632111-da7d-40d9-a902-2e258851a06f`, `138/138` test PASS, `0` lỗi lint/typecheck, `11/11` live HTTPS probes PASS):**

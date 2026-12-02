@@ -13,6 +13,16 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Đăng nhập",
   robots: { index: false, follow: false },
+  alternates: {
+    canonical: "/dang-nhap",
+  },
+  openGraph: {
+    type: "website",
+    locale: "vi_VN",
+    siteName: "Nari Home",
+    url: "/dang-nhap",
+    title: "Đăng nhập | Nari Home",
+  },
 };
 
 function getPathnameOnly(path: string): string {

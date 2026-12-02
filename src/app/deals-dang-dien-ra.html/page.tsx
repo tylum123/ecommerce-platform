@@ -1,4 +1,4 @@
-export const dynamic = "force-dynamic";
+import type { Metadata } from "next";
 import { readStorefrontCatalog } from "@/lib/server/live-catalog-store";
 import Link from "next/link";
 import { Header } from "@/components/sites/nari/header";
@@ -9,6 +9,24 @@ import {
   getDealCategories,
   filterDealProducts
 } from "@/lib/deals-bestsellers";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Flash Deal Đang Diễn Ra",
+  description: "Ưu đãi Flash Deal mỹ phẩm chính hãng tại Nari Home — Giá và khuyến mãi được cập nhật trực tiếp từ hệ thống.",
+  alternates: {
+    canonical: "/deals-dang-dien-ra.html",
+  },
+  openGraph: {
+    type: "website",
+    locale: "vi_VN",
+    siteName: "Nari Home",
+    url: "/deals-dang-dien-ra.html",
+    title: "Flash Deal Đang Diễn Ra | Nari Home",
+    description: "Ưu đãi Flash Deal mỹ phẩm chính hãng tại Nari Home — Giá và khuyến mãi được cập nhật trực tiếp từ hệ thống.",
+  },
+};
 
 export default async function DealsPage({
   searchParams

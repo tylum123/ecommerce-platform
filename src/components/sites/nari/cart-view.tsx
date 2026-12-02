@@ -109,10 +109,11 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
   const grandTotal = total + shippingFee;
 
   const update = (rowKey: string, quantity: number) => {
+    const cappedQuantity = Math.min(99, quantity);
     const next =
-      quantity < 1
+      cappedQuantity < 1
         ? items.filter(x => cartItemKey(x) !== rowKey)
-        : items.map(x => (cartItemKey(x) === rowKey ? { ...x, quantity } : x));
+        : items.map(x => (cartItemKey(x) === rowKey ? { ...x, quantity: cappedQuantity } : x));
     saveCart(next);
   };
 
@@ -212,8 +213,8 @@ export function CartView({ liveCatalog }: { liveCatalog?: LiveCatalogOverridesSt
                           <button
                             type="button"
                             aria-label="Tăng số lượng"
-                            disabled={product.unavailable}
-                            onClick={() => update(rowKey, quantity + 1)}
+                            disabled={product.unavailable || quantity >= 99}
+                            onClick={() => update(rowKey, Math.min(99, quantity + 1))}
                           >
                             +
                           </button>

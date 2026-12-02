@@ -60,24 +60,27 @@ export async function GET(request: Request) {
     const startIndex = (safePage - 1) * safeLimit;
     const items = filtered.slice(startIndex, startIndex + safeLimit);
 
-    return NextResponse.json({
-      ok: true,
-      source:
-        liveCatalog.source === "postgres"
-          ? flashSales.length > 0
-            ? "postgres-flash-sales"
-            : "postgres-live-catalog"
-          : "snapshot-2026-11-13-with-catalog-overrides",
-      categories,
-      flashSales,
-      data: {
-        items,
-        total,
-        page: safePage,
-        limit: safeLimit,
-        totalPages,
+    return NextResponse.json(
+      {
+        ok: true,
+        source:
+          liveCatalog.source === "postgres"
+            ? flashSales.length > 0
+              ? "postgres-flash-sales"
+              : "postgres-live-catalog"
+            : "snapshot-2026-11-13-with-catalog-overrides",
+        categories,
+        flashSales,
+        data: {
+          items,
+          total,
+          page: safePage,
+          limit: safeLimit,
+          totalPages,
+        },
       },
-    });
+      { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" } },
+    );
   } catch {
     return NextResponse.json(
       { ok: false, code: "DEALS_UNAVAILABLE", error: "Danh sách ưu đãi tạm thời chưa khả dụng." },

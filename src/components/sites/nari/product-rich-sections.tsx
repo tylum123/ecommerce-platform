@@ -332,13 +332,38 @@ export function ProductRichSections({
   }, [rawDetail, isPostgresCatalog, slug, productName, liveCatalog]);
 
   const name = productName || detail.name;
-  const officialUrl = sourceUrl || detail.sourceUrl || `https://narihome.io.vn/san-pham/${slug}`;
+  const rawOfficialUrl = sourceUrl || detail.sourceUrl || "";
+  const isSelfProductUrl =
+    !rawOfficialUrl ||
+    rawOfficialUrl.includes(`/san-pham/${slug}`) ||
+    rawOfficialUrl.startsWith("https://narihome.io.vn");
+  const officialUrl = isSelfProductUrl ? "" : rawOfficialUrl;
   const specs = detail.specs || [];
 
   // UI tab & filter state
   const [selectedStarFilter, setSelectedStarFilter] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"desc" | "ingredients" | "guide">("desc");
   const [isDescExpanded, setIsDescExpanded] = useState(false);
+
+  const activeTabRawContent =
+    activeTab === "desc"
+      ? detail.overviewHtml || ""
+      : activeTab === "ingredients"
+        ? detail.ingredientsText || ""
+        : detail.usageText || "";
+
+  const shouldCollapseActiveTab = useMemo(() => {
+    if (!activeTabRawContent) return false;
+    const strippedText = activeTabRawContent
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n[ \t]+/g, "\n")
+      .trim();
+    const lineBreakCount = (strippedText.match(/\n/g) || []).length;
+    return strippedText.length > 420 || lineBreakCount > 6;
+  }, [activeTabRawContent]);
 
   // Live reviews & Q&A state (hydrated from PostgreSQL API on mount)
   const [reviewsList, setReviewsList] = useState<DisplayReviewItem[]>(
@@ -638,11 +663,24 @@ export function ProductRichSections({
             border: "1px solid #e6d5c5",
           }}
         >
-          <div style={{ display: "flex", gap: 12, borderBottom: "2px solid #f6ece3", marginBottom: 16 }}>
+          <div
+            style={{
+              display: "flex",
+              gap: 12,
+              borderBottom: "2px solid #f6ece3",
+              marginBottom: 16,
+              overflowX: "auto",
+              whiteSpace: "nowrap",
+              scrollbarWidth: "thin",
+            }}
+          >
             {detail.overviewHtml && (
               <button
                 type="button"
-                onClick={() => setActiveTab("desc")}
+                onClick={() => {
+                  setActiveTab("desc");
+                  setIsDescExpanded(false);
+                }}
                 style={{
                   padding: "10px 16px",
                   fontSize: 14,
@@ -653,6 +691,7 @@ export function ProductRichSections({
                   borderBottom: activeTab === "desc" ? "2px solid #b86b4b" : "2px solid transparent",
                   marginBottom: -2,
                   cursor: "pointer",
+                  flexShrink: 0,
                 }}
               >
                 Mô tả sản phẩm
@@ -661,7 +700,10 @@ export function ProductRichSections({
             {detail.ingredientsText && (
               <button
                 type="button"
-                onClick={() => setActiveTab("ingredients")}
+                onClick={() => {
+                  setActiveTab("ingredients");
+                  setIsDescExpanded(false);
+                }}
                 style={{
                   padding: "10px 16px",
                   fontSize: 14,
@@ -672,6 +714,7 @@ export function ProductRichSections({
                   borderBottom: activeTab === "ingredients" ? "2px solid #b86b4b" : "2px solid transparent",
                   marginBottom: -2,
                   cursor: "pointer",
+                  flexShrink: 0,
                 }}
               >
                 Thành phần
@@ -680,7 +723,10 @@ export function ProductRichSections({
             {detail.usageText && (
               <button
                 type="button"
-                onClick={() => setActiveTab("guide")}
+                onClick={() => {
+                  setActiveTab("guide");
+                  setIsDescExpanded(false);
+                }}
                 style={{
                   padding: "10px 16px",
                   fontSize: 14,
@@ -691,6 +737,7 @@ export function ProductRichSections({
                   borderBottom: activeTab === "guide" ? "2px solid #b86b4b" : "2px solid transparent",
                   marginBottom: -2,
                   cursor: "pointer",
+                  flexShrink: 0,
                 }}
               >
                 Hướng dẫn sử dụng
@@ -700,34 +747,52 @@ export function ProductRichSections({
 
           <div
             style={{
-              maxHeight: isDescExpanded ? "none" : "360px",
-              overflow: "hidden",
+              maxHeight: shouldCollapseActiveTab && !isDescExpanded ? "360px" : "none",
+              overflow: shouldCollapseActiveTab && !isDescExpanded ? "hidden" : "visible",
               position: "relative",
               fontSize: 14,
               lineHeight: 1.8,
               color: "#3d2e24",
             }}
           >
-            {activeTab === "desc" && detail.overviewHtml && (
-              <div
-                dangerouslySetInnerHTML={{ __html: detail.overviewHtml }}
-                style={{ overflowWrap: "break-word" }}
-              />
+            {activeTab === "desc" && (
+              detail.overviewHtml ? (
+                <div
+                  dangerouslySetInnerHTML={{ __html: detail.overviewHtml }}
+                  style={{ overflowWrap: "break-word", whiteSpace: "pre-line" }}
+                />
+              ) : (
+                <p style={{ color: "#6e5a4f", margin: 0 }}>
+                  Sản phẩm chính hãng phân phối tại Nari Home. Xem chi tiết thông số kỹ thuật bên dưới.
+                </p>
+              )
             )}
-            {activeTab === "ingredients" && detail.ingredientsText && (
-              <div
-                dangerouslySetInnerHTML={{ __html: detail.ingredientsText }}
-                style={{ overflowWrap: "break-word" }}
-              />
+            {activeTab === "ingredients" && (
+              detail.ingredientsText ? (
+                <div
+                  dangerouslySetInnerHTML={{ __html: detail.ingredientsText }}
+                  style={{ overflowWrap: "break-word", whiteSpace: "pre-line" }}
+                />
+              ) : (
+                <p style={{ color: "#6e5a4f", margin: 0 }}>
+                  Bảng thành phần chi tiết đang được cập nhật từ nhà sản xuất.
+                </p>
+              )
             )}
-            {activeTab === "guide" && detail.usageText && (
-              <div
-                dangerouslySetInnerHTML={{ __html: detail.usageText }}
-                style={{ overflowWrap: "break-word" }}
-              />
+            {activeTab === "guide" && (
+              detail.usageText ? (
+                <div
+                  dangerouslySetInnerHTML={{ __html: detail.usageText }}
+                  style={{ overflowWrap: "break-word", whiteSpace: "pre-line" }}
+                />
+              ) : (
+                <p style={{ color: "#6e5a4f", margin: 0 }}>
+                  Sử dụng theo hướng dẫn trên bao bì sản phẩm hoặc tham khảo tư vấn CSKH Nari Home.
+                </p>
+              )
             )}
 
-            {!isDescExpanded && (
+            {shouldCollapseActiveTab && !isDescExpanded && (
               <div
                 style={{
                   position: "absolute",
@@ -742,24 +807,26 @@ export function ProductRichSections({
             )}
           </div>
 
-          <div style={{ textAlign: "center", marginTop: 12 }}>
-            <button
-              type="button"
-              onClick={() => setIsDescExpanded(!isDescExpanded)}
-              style={{
-                background: "#faf5f0",
-                color: "#3d2e24",
-                border: "1px solid #e6d5c5",
-                padding: "8px 24px",
-                borderRadius: 20,
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              {isDescExpanded ? "Thu gọn nội dung" : "Xem toàn bộ nội dung"}
-            </button>
-          </div>
+          {shouldCollapseActiveTab && (
+            <div style={{ textAlign: "center", marginTop: 12 }}>
+              <button
+                type="button"
+                onClick={() => setIsDescExpanded(!isDescExpanded)}
+                style={{
+                  background: "#faf5f0",
+                  color: "#3d2e24",
+                  border: "1px solid #e6d5c5",
+                  padding: "8px 24px",
+                  borderRadius: 20,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {isDescExpanded ? "Thu gọn nội dung" : "Xem toàn bộ nội dung"}
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -808,7 +875,7 @@ export function ProductRichSections({
               </span>
             )}
           </div>
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <button
               type="button"
               onClick={() => setShowReviewForm(!showReviewForm)}
@@ -829,19 +896,21 @@ export function ProductRichSections({
               <PenLine className="h-3.5 w-3.5" />
               {showReviewForm ? "Đóng biểu mẫu" : "Viết đánh giá nhận xét"}
             </button>
-            <a
-              href={officialUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                fontSize: 12,
-                color: "#b86b4b",
-                fontWeight: 500,
-                textDecoration: "underline",
-              }}
-            >
-              Nari Home ↗
-            </a>
+            {officialUrl ? (
+              <a
+                href={officialUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  fontSize: 12,
+                  color: "#b86b4b",
+                  fontWeight: 500,
+                  textDecoration: "underline",
+                }}
+              >
+                Nguồn sản phẩm ↗
+              </a>
+            ) : null}
           </div>
         </div>
 
@@ -881,7 +950,7 @@ export function ProductRichSections({
               >
                 Đánh giá của bạn:
               </label>
-              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
                     type="button"
@@ -1054,7 +1123,7 @@ export function ProductRichSections({
             </div>
             {reviewNotice.requireLogin && (
               <Link
-                href="/tai-khoan"
+                href={`/dang-nhap?redirect=${encodeURIComponent(`/san-pham/${slug}`)}`}
                 style={{
                   background: "#3d2e24",
                   color: "#faf5f0",
@@ -1074,9 +1143,9 @@ export function ProductRichSections({
 
         {/* Rating score & Star breakdown */}
         <div
+          className="pdp-rating-summary-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "180px 1fr",
             gap: 20,
             padding: "16px 20px",
             background: "#faf5f0",
@@ -1349,7 +1418,7 @@ export function ProductRichSections({
           <h3 style={{ fontSize: 16, fontWeight: "bold", margin: 0, color: "#3d2e24" }}>
             Hỏi đáp về sản phẩm ({commentsList.length} câu hỏi)
           </h3>
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <button
               type="button"
               onClick={() => setShowQaForm(!showQaForm)}
@@ -1370,19 +1439,21 @@ export function ProductRichSections({
               <MessageSquare className="h-3.5 w-3.5" />
               {showQaForm ? "Đóng câu hỏi" : "Đặt câu hỏi về sản phẩm"}
             </button>
-            <a
-              href={officialUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                fontSize: 12,
-                color: "#b86b4b",
-                fontWeight: 500,
-                textDecoration: "underline",
-              }}
-            >
-              Nari Home ↗
-            </a>
+            {officialUrl ? (
+              <a
+                href={officialUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  fontSize: 12,
+                  color: "#b86b4b",
+                  fontWeight: 500,
+                  textDecoration: "underline",
+                }}
+              >
+                Nguồn sản phẩm ↗
+              </a>
+            ) : null}
           </div>
         </div>
 
@@ -1561,6 +1632,8 @@ export function ProductRichSections({
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
                     marginBottom: 6,
                   }}
                 >

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { Header } from "@/components/sites/nari/header";
@@ -7,6 +8,22 @@ import { readStorefrontCatalog } from "@/lib/server/live-catalog-store";
 import { getAllCatalogProducts } from "@/lib/catalog";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Thương Hiệu Chính Hãng",
+  description: "Danh sách thương hiệu mỹ phẩm chính hãng phân phối chính thức tại Nari Home. Cam kết 100% chính hãng, đầy đủ hóa đơn VAT.",
+  alternates: {
+    canonical: "/thuong-hieu",
+  },
+  openGraph: {
+    type: "website",
+    locale: "vi_VN",
+    siteName: "Nari Home",
+    url: "/thuong-hieu",
+    title: "Thương Hiệu Chính Hãng | Nari Home",
+    description: "Danh sách thương hiệu mỹ phẩm chính hãng phân phối chính thức tại Nari Home. Cam kết 100% chính hãng, đầy đủ hóa đơn VAT.",
+  },
+};
 
 const letters = ["0-9", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
 

@@ -166,8 +166,13 @@ export function StoreLocatorView({ branches = [] }: { branches?: StoreBranchInfo
                       unoptimized
                     />
                   ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-[#f6ece3] to-[#e6d5c5] flex items-center justify-center p-4 text-center">
-                      <span className="text-sm font-semibold text-[#3d2e24] line-clamp-2">{branch.name}</span>
+                    <div className="w-full h-full bg-gradient-to-br from-[#f6ece3] to-[#e6d5c5] flex flex-col items-center justify-center gap-2.5 p-4 text-center">
+                      <div className="w-12 h-12 rounded-full bg-white/80 border border-[#ebd6c4] flex items-center justify-center shadow-xs">
+                        <Store className="w-8 h-8 text-[#9e7656]" />
+                      </div>
+                      <span className="inline-flex items-center px-3 py-1 rounded-full bg-white/85 border border-[#ebd6c4] text-[11px] font-semibold text-[#5c3d2e] tracking-wide">
+                        {branch.city ? `Nari Home · ${branch.city}` : "Cửa hàng chính hãng Nari Home"}
+                      </span>
                     </div>
                   )}
                 </div>

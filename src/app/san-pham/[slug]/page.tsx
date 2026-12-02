@@ -134,7 +134,7 @@ export default async function Page({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
         />
-        <ProductView slug={catalogProduct.slug} brandHref={brand ? `/thuong-hieu/${brand.slug}` : undefined} liveCatalog={liveCatalog} />
+        <ProductView key={catalogProduct.slug} slug={catalogProduct.slug} brandHref={brand ? `/thuong-hieu/${brand.slug}` : undefined} liveCatalog={liveCatalog} />
       </>
     );
   }
@@ -160,7 +160,7 @@ export default async function Page({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
         />
-        <NewProductView item={item} />
+        <NewProductView key={item.slug} item={item} />
       </>
     );
   }

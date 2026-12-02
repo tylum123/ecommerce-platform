@@ -90,10 +90,17 @@ export async function GET(request: Request, context: RouteContext) {
       mergedDetail.comments = [...runtimeFb.comments, ...existingComments];
     }
 
-    return NextResponse.json({
-      ok: true,
-      data: mergedDetail,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        data: mergedDetail,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+        },
+      },
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : "Internal Server Error";
     return NextResponse.json(

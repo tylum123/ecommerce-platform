@@ -15,6 +15,7 @@ import {
   handleSmoothImageLoad,
   syncCachedImageRef,
 } from "@/lib/smooth-image";
+import { WishlistButton } from "@/components/sites/nari/wishlist-button";
 
 export function ProductCard({
   product,
@@ -49,7 +50,13 @@ export function ProductCard({
   const hasRealSold = typeof product.sold === "number" && product.sold > 0;
 
   return (
-    <article className="product flex flex-col">
+    <article className="product relative flex flex-col">
+      <WishlistButton
+        slug={product.slug}
+        productName={product.name}
+        variant="icon"
+        className="absolute right-2 top-2 z-10"
+      />
       <Link className="block flex-1" href={`/san-pham/${product.slug}`}>
       <div
         className={product.image ? "product-picture nari-img-frame" : "product-picture"}

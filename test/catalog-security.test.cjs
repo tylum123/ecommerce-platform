@@ -13,7 +13,10 @@ function load(file, stubs = {}) {
   const requireModule = id => {
     if (id === 'server-only') return {};
     if (Object.hasOwn(stubs, id)) return stubs[id];
-    if (id.startsWith('@/')) return load(`src/${id.slice(2)}.ts`, stubs);
+    if (id.startsWith('@/')) {
+      const base = `src/${id.slice(2)}`;
+      return load(fs.existsSync(path.resolve(__dirname, '..', `${base}.ts`)) ? `${base}.ts` : `${base}.tsx`, stubs);
+    }
     return localRequire(id);
   };
   new Function('module', 'exports', 'require', output)(mod, mod.exports, requireModule);

@@ -19,11 +19,11 @@ export async function generateMetadata({
   const topic = getSupportTopicBySlug(slug);
   if (!topic) {
     return {
-      title: "Hỗ trợ khách hàng | Nari Home"
+      title: "Hỗ trợ khách hàng"
     };
   }
   return {
-    title: `${topic.title} | Nari Home`,
+    title: topic.title,
     description: topic.summary
   };
 }

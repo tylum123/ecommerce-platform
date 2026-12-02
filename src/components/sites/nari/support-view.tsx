@@ -16,7 +16,6 @@ import {
   KeyRound, 
   ShieldCheck, 
   FileText, 
-  ExternalLink,
   ChevronDown,
   Building,
   Store,
@@ -48,7 +47,7 @@ export function SupportView() {
   const categoryIcons: Record<string, React.ReactNode> = {
     "Mua hàng & Giao nhanh 2H": <Truck className="w-5 h-5 text-[#3d2e24]" />,
     "Thanh toán & Đổi trả": <CreditCard className="w-5 h-5 text-[#3d2e24]" />,
-    "Tài khoản & OTP": <KeyRound className="w-5 h-5 text-[#3d2e24]" />,
+    "Tài khoản & Xác thực": <KeyRound className="w-5 h-5 text-[#3d2e24]" />,
     "Chính sách & Bảo mật": <ShieldCheck className="w-5 h-5 text-[#3d2e24]" />,
     "Giới thiệu & Liên hệ": <Building className="w-5 h-5 text-[#3d2e24]" />
   };
@@ -67,8 +66,8 @@ export function SupportView() {
       a: "Khách hàng được đổi trả miễn phí trong vòng 30 ngày nếu sản phẩm có lỗi kỹ thuật từ nhà sản xuất hoặc kích ứng (có xác nhận y tế). Sản phẩm cần còn nguyên tem, bao bì và hóa đơn mua hàng tại Nari Home."
     },
     {
-      q: "Mã OTP dùng để làm gì và nếu không nhận được OTP thì xử lý thế nào?",
-      a: "Mã OTP (One Time Password) gồm 6 chữ số dùng để xác minh đăng ký tài khoản, khôi phục mật khẩu hoặc xác nhận đơn hàng. Hệ thống ưu tiên gửi OTP qua Zalo, sau đó là tin nhắn SMS. Nếu sau 60 giây không nhận được mã, vui lòng nhấn Gửi lại hoặc liên hệ tổng đài 1800 6324."
+      q: "Tài khoản Nari Home đăng nhập bằng cách nào và khôi phục mật khẩu ra sao?",
+      a: "Nari Home sử dụng cơ chế đăng ký và đăng nhập bằng Email và Mật khẩu, kết hợp xác thực email để bảo vệ tài khoản. Khi quên mật khẩu, quý khách chọn \"Quên mật khẩu\" tại màn hình đăng nhập để nhận liên kết đặt lại mật khẩu qua email đã đăng ký. Nếu không thấy email trong hộp thư đến, vui lòng kiểm tra thư mục Spam/Quảng cáo hoặc liên hệ tổng đài 1800 6324."
     }
   ];
 
@@ -106,7 +105,7 @@ export function SupportView() {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Nhập câu hỏi hoặc từ khóa cần tìm (vd: đổi trả, giao nhanh 2h, otp, bảo hành)..."
+                placeholder="Nhập câu hỏi hoặc từ khóa cần tìm (vd: đổi trả, giao nhanh 2h, tài khoản, bảo hành)..."
                 className="w-full pl-11 pr-4 py-3 bg-white text-gray-900 placeholder:text-gray-400 rounded-xl text-sm shadow-md focus:outline-none focus:ring-2 focus:ring-[#9e7656]"
               />
               <Search className="w-5 h-5 text-gray-400 absolute left-4 top-3.5" />
@@ -147,7 +146,7 @@ export function SupportView() {
             <div>
               <p className="text-xs text-gray-500 font-medium">Hệ thống chi nhánh</p>
               <Link href="/he-thong-cua-hang" className="text-sm font-bold text-[#3d2e24] hover:underline flex items-center gap-1">
-                350+ Cửa hàng toàn quốc <ChevronRight className="w-3.5 h-3.5" />
+                Hệ thống cửa hàng Nari Home <ChevronRight className="w-3.5 h-3.5" />
               </Link>
               <span className="text-[11px] text-gray-400 block">Xem chi nhánh gần bạn nhất</span>
             </div>
@@ -309,19 +308,10 @@ export function SupportArticleView({ topic }: { topic: SupportTopic }) {
               ))}
             </div>
 
-            {/* Source Reference & Hotline Box */}
+            {/* Hotline Box */}
             <div className="mt-8 pt-6 border-t border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-gray-500">
               <div>
-                <span>Nguồn tham chiếu Nari Home: </span>
-                <a 
-                  href={topic.sourceUrl} 
-                  target="_blank" 
-                  rel="noopener noreferrer" 
-                  className="text-[#3d2e24] font-medium hover:underline inline-flex items-center gap-1"
-                >
-                  {topic.sourceUrl}
-                  <ExternalLink className="w-3 h-3" />
-                </a>
+                <span>Cần giải đáp thêm về chính sách này? Đội ngũ CSKH Nari Home luôn sẵn sàng hỗ trợ mỗi ngày.</span>
               </div>
               <div>
                 Hotline hỗ trợ: <a href="tel:18006324" className="font-bold text-[#3d2e24]">1800 6324</a> (Miễn phí)

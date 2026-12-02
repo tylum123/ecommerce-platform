@@ -267,11 +267,12 @@ export function StorefrontCartDrawer() {
   );
 
   const updateItemQuantity = (rowKey: string, nextQuantity: number) => {
+    const clampedQuantity = Math.min(99, nextQuantity);
     const next =
-      nextQuantity < 1
+      clampedQuantity < 1
         ? items.filter((entry) => cartItemKey(entry) !== rowKey)
         : items.map((entry) =>
-            cartItemKey(entry) === rowKey ? { ...entry, quantity: nextQuantity } : entry,
+            cartItemKey(entry) === rowKey ? { ...entry, quantity: clampedQuantity } : entry,
           );
     saveCart(next);
   };
@@ -283,7 +284,7 @@ export function StorefrontCartDrawer() {
           role="status"
           aria-live="polite"
           data-testid="nari-cart-toast"
-          className="fixed bottom-16 right-4 z-[1400] flex max-w-sm items-start gap-3 rounded-xl border border-[#d4beaa] bg-[#3d2e24] p-3.5 text-[#faf5f0] shadow-xl sm:bottom-5"
+          className="fixed bottom-20 right-3 z-[1400] flex max-w-sm items-start gap-3 rounded-xl border border-[#d4beaa] bg-[#3d2e24] p-3.5 text-[#faf5f0] shadow-xl md:bottom-5 md:right-4"
         >
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#e2b08d]" />
           <div className="min-w-0 flex-1 text-xs">
@@ -463,8 +464,9 @@ export function StorefrontCartDrawer() {
                               <button
                                 type="button"
                                 aria-label={`Tăng số lượng ${product.name}`}
+                                disabled={quantity >= 99}
                                 onClick={() => updateItemQuantity(rowKey, quantity + 1)}
-                                className="px-2 py-0.5 text-xs font-bold text-[#3d2e24] hover:bg-[#efe2d4]"
+                                className="px-2 py-0.5 text-xs font-bold text-[#3d2e24] hover:bg-[#efe2d4] disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 +
                               </button>

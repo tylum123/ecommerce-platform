@@ -35,14 +35,17 @@ export async function GET(request: Request) {
       query,
     });
 
-    return NextResponse.json({
-      ok: true,
-      source: "postgres",
-      data,
-      total: data.length,
-      cities: getStoreCities(data),
-      districts: getStoreDistricts(city, data),
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        source: "postgres",
+        data,
+        total: data.length,
+        cities: getStoreCities(data),
+        districts: getStoreDistricts(city, data),
+      },
+      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } },
+    );
   } catch {
     return NextResponse.json(
       {

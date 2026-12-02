@@ -62,17 +62,19 @@ export interface Product {
   isSample?: boolean;
 }
 
+const FACIAL_CHILD_CATEGORY_SLUGS = [
+  "sua-rua-mat-c19.html",
+  "tay-trang-mat-c48.html",
+  "toner-c1857.html",
+  "chong-nang-da-mat-c11.html",
+  "serum-tinh-chat-c75.html",
+  "mat-na-giay-c31.html",
+  "kem-duong-dau-duong-c9.html",
+  "tay-te-bao-chet-da-mat-c35.html",
+] as const;
+
 export function productBreadcrumbs(product: Product) {
-  const facial = [
-    "sua-rua-mat-c19.html",
-    "tay-trang-mat-c48.html",
-    "toner-c1857.html",
-    "chong-nang-da-mat-c11.html",
-    "tay-te-bao-chet-da-mat-c35.html",
-    "kem-duong-dau-duong-c9.html",
-    "serum-tinh-chat-c75.html",
-    "mat-na-giay-c31.html",
-  ];
+  const facial: readonly string[] = FACIAL_CHILD_CATEGORY_SLUGS;
   const cleaning = ["sua-rua-mat-c19.html", "tay-trang-mat-c48.html", "tay-te-bao-chet-da-mat-c35.html"];
   const path =
     product.category === "phu-kien-dien-thoai-c2474.html" || product.category === "cap-sac-c2693.html"
@@ -231,6 +233,14 @@ export function categoryProducts(slug: string, live: LiveCatalogOverridesState =
     const root = references.find((category) => category.slug === slug);
     if (!root) return [];
     const ids = new Set([root.id]);
+    if (root.slug === "cham-soc-da-mat-c4.html") {
+      const facialChildSet = new Set<string>(FACIAL_CHILD_CATEGORY_SLUGS);
+      for (const category of references) {
+        if (facialChildSet.has(category.slug)) {
+          ids.add(category.id);
+        }
+      }
+    }
     for (;;) {
       const before = ids.size;
       for (const category of references) {
@@ -243,16 +253,7 @@ export function categoryProducts(slug: string, live: LiveCatalogOverridesState =
   }
 
   const resolved = categories.some(([, s]) => s === slug) ? slug : resolveCategorySlug(slug) || slug;
-  const facial = [
-    "sua-rua-mat-c19.html",
-    "tay-trang-mat-c48.html",
-    "toner-c1857.html",
-    "chong-nang-da-mat-c11.html",
-    "tay-te-bao-chet-da-mat-c35.html",
-    "kem-duong-dau-duong-c9.html",
-    "serum-tinh-chat-c75.html",
-    "mat-na-giay-c31.html",
-  ];
+  const facial: readonly string[] = FACIAL_CHILD_CATEGORY_SLUGS;
   if (resolved === "cham-soc-da-mat-c4.html") {
     return currentProducts.filter((p) => facial.includes(p.category) || p.category === resolved);
   }

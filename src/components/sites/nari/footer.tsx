@@ -54,33 +54,33 @@ export function Footer() {
             Hotline: <a href="tel:18006324" className="font-bold text-[#b86b4b] hover:underline">1800 6324</a>
             <span className="text-xs text-muted-foreground block">(Miễn phí, 08:00 - 22:00 mỗi ngày)</span>
           </p>
-          <p><Link href="/he-thong-cua-hang" className="hover:text-[#b86b4b] flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Hệ thống cửa hàng toàn quốc</Link></p>
-          <p><Link href="/bao-hanh" className="hover:text-[#b86b4b] flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Trung tâm bảo hành</Link></p>
-          <p><Link href="/ho-tro" className="hover:text-[#b86b4b] flex items-center gap-1"><Headphones className="w-3.5 h-3.5" /> Các câu hỏi thường gặp</Link></p>
-          <p><Link href="/ho-tro/huong-dan-dat-hang" className="hover:text-[#b86b4b]">Hướng dẫn đặt hàng</Link></p>
-          <p><Link href="/ho-tro/giao-nhanh-2h" className="hover:text-[#b86b4b]">Giao nhanh NariNow 2H</Link></p>
-          <p><Link href="/ho-tro/phuong-thuc-thanh-toan" className="hover:text-[#b86b4b]">Phương thức thanh toán</Link></p>
-          <p><Link href="/ho-tro/chinh-sach-doi-tra" className="hover:text-[#b86b4b]">Chính sách đổi trả 30 ngày</Link></p>
+          <p><Link href="/he-thong-cua-hang" prefetch={false} className="hover:text-[#b86b4b] flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Hệ thống cửa hàng toàn quốc</Link></p>
+          <p><Link href="/bao-hanh" prefetch={false} className="hover:text-[#b86b4b] flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Trung tâm bảo hành</Link></p>
+          <p><Link href="/ho-tro" prefetch={false} className="hover:text-[#b86b4b] flex items-center gap-1"><Headphones className="w-3.5 h-3.5" /> Các câu hỏi thường gặp</Link></p>
+          <p><Link href="/ho-tro/huong-dan-dat-hang" prefetch={false} className="hover:text-[#b86b4b]">Hướng dẫn đặt hàng</Link></p>
+          <p><Link href="/ho-tro/giao-nhanh-2h" prefetch={false} className="hover:text-[#b86b4b]">Giao nhanh NariNow 2H</Link></p>
+          <p><Link href="/ho-tro/phuong-thuc-thanh-toan" prefetch={false} className="hover:text-[#b86b4b]">Phương thức thanh toán</Link></p>
+          <p><Link href="/ho-tro/chinh-sach-doi-tra" prefetch={false} className="hover:text-[#b86b4b]">Chính sách đổi trả 30 ngày</Link></p>
         </div>
 
         {/* Column 2: About Nari Home */}
         <div>
           <b>VỀ NARI HOME</b>
-          <p><Link href="/ho-tro/gioi-thieu" className="hover:text-[#b86b4b]">Giới thiệu Nari Home</Link></p>
-          <p><Link href="/ho-tro/chinh-sach-bao-mat" className="hover:text-[#b86b4b]">Chính sách bảo mật</Link></p>
-          <p><Link href="/ho-tro/dieu-khoan-su-dung" className="hover:text-[#b86b4b]">Điều khoản sử dụng</Link></p>
-          <p><Link href="/ho-tro/lien-he" className="hover:text-[#b86b4b]">Thông tin liên hệ</Link></p>
-          <p><Link href="/ho-tro/ma-xac-thuc-otp" className="hover:text-[#b86b4b]">Mã xác thực OTP</Link></p>
-          <p><Link href="/ho-tro/tai-khoan" className="hover:text-[#b86b4b]">Tài khoản thành viên</Link></p>
+          <p><Link href="/ho-tro/gioi-thieu" prefetch={false} className="hover:text-[#b86b4b]">Giới thiệu Nari Home</Link></p>
+          <p><Link href="/ho-tro/chinh-sach-bao-mat" prefetch={false} className="hover:text-[#b86b4b]">Chính sách bảo mật</Link></p>
+          <p><Link href="/ho-tro/dieu-khoan-su-dung" prefetch={false} className="hover:text-[#b86b4b]">Điều khoản sử dụng</Link></p>
+          <p><Link href="/ho-tro/lien-he" prefetch={false} className="hover:text-[#b86b4b]">Thông tin liên hệ</Link></p>
+          <p><Link href="/ho-tro/ma-xac-thuc-otp" prefetch={false} className="hover:text-[#b86b4b]">Xác thực tài khoản &amp; Bảo mật</Link></p>
+          <p><Link href="/ho-tro/tai-khoan" prefetch={false} className="hover:text-[#b86b4b]">Tài khoản thành viên</Link></p>
         </div>
 
         {/* Column 3: Services & Utilities */}
         <div>
           <b>HỢP TÁC &amp; TIỆN ÍCH</b>
-          <p><Link href="/danh-muc/cham-soc-da-mat-c4.html" className="hover:text-[#b86b4b]">Chăm sóc da mặt</Link></p>
-          <p><Link href="/he-thong-cua-hang" className="hover:text-[#b86b4b]">Hệ thống chi nhánh toàn quốc</Link></p>
-          <p><Link href="/bao-hanh" className="hover:text-[#b86b4b]">Tra cứu bảo hành thiết bị</Link></p>
-          <p><Link href="/tra-cuu-don-hang" className="hover:text-[#b86b4b]">Tra cứu đơn hàng</Link></p>
+          <p><Link href="/danh-muc/cham-soc-da-mat-c4.html" prefetch={false} className="hover:text-[#b86b4b]">Chăm sóc da mặt</Link></p>
+          <p><Link href="/he-thong-cua-hang" prefetch={false} className="hover:text-[#b86b4b]">Hệ thống chi nhánh toàn quốc</Link></p>
+          <p><Link href="/bao-hanh" prefetch={false} className="hover:text-[#b86b4b]">Tra cứu bảo hành thiết bị</Link></p>
+          <p><Link href="/tra-cuu-don-hang" prefetch={false} className="hover:text-[#b86b4b]">Tra cứu đơn hàng</Link></p>
         </div>
 
         {/* Column 4: App & Connect */}
@@ -89,6 +89,7 @@ export function Footer() {
           <p className="text-xs text-muted-foreground mb-3">Tải ứng dụng Nari Home để nhận voucher ưu đãi đặc quyền cho đơn hàng đầu tiên.</p>
           <Link
             href="/ho-tro"
+            prefetch={false}
             className="app-label inline-flex items-center gap-2 hover:bg-[#1e1b18] transition-colors"
           >
             <Smartphone className="w-4 h-4" /> TẢI ỨNG DỤNG NARI HOME
@@ -105,7 +106,7 @@ export function Footer() {
         <span className="font-semibold text-gray-700">Top tìm kiếm:</span>
         {footerData.topKeywords.map((item, idx) => (
           <span key={item.name} className="flex items-center">
-            <Link href={item.url} className="hover:text-[#b86b4b] hover:underline">
+            <Link href={item.url} prefetch={false} className="hover:text-[#b86b4b] hover:underline">
               {item.name}
             </Link>
             {idx < footerData.topKeywords.length - 1 && <span className="mx-1.5 text-gray-300">·</span>}
