@@ -108,6 +108,73 @@ interface FlashSaleFormState {
   items: FlashSaleFormItemRow[];
 }
 
+interface CatalogProductOption {
+  id: string;
+  sku: string;
+  name: string;
+  price: number;
+}
+
+interface AdminProductsApiResponse {
+  ok?: boolean;
+  products?: Array<{
+    id?: string;
+    sku?: string;
+    name?: string;
+    price?: number;
+    isDeleted?: boolean;
+  }>;
+}
+
+let cachedCatalogProducts: CatalogProductOption[] | null = null;
+let inflightCatalogProductsPromise: Promise<CatalogProductOption[]> | null = null;
+
+async function fetchActiveCatalogProducts(): Promise<CatalogProductOption[]> {
+  if (cachedCatalogProducts !== null) {
+    return cachedCatalogProducts;
+  }
+  if (inflightCatalogProductsPromise) {
+    return inflightCatalogProductsPromise;
+  }
+  const request = (async () => {
+    const response = await fetch("/api/admin/products", {
+      method: "GET",
+      cache: "no-store",
+    });
+    const payload = (await response.json().catch(() => ({}))) as AdminProductsApiResponse;
+    if (!response.ok || !payload.ok || !Array.isArray(payload.products)) {
+      throw new Error("PRODUCTS_FETCH_FAILED");
+    }
+    const activeProducts = payload.products
+      .filter(
+        (product): product is { id: string; sku: string; name: string; price: number; isDeleted?: boolean } =>
+          !product.isDeleted &&
+          typeof product.id === "string" &&
+          product.id.trim().length > 0 &&
+          typeof product.sku === "string" &&
+          typeof product.name === "string" &&
+          typeof product.price === "number",
+      )
+      .map((product) => ({
+        id: product.id,
+        sku: product.sku,
+        name: product.name,
+        price: product.price,
+      }))
+      .sort((a, b) => a.sku.localeCompare(b.sku, "vi"));
+    cachedCatalogProducts = activeProducts;
+    return activeProducts;
+  })();
+  inflightCatalogProductsPromise = request;
+  try {
+    return await request;
+  } finally {
+    if (inflightCatalogProductsPromise === request) {
+      inflightCatalogProductsPromise = null;
+    }
+  }
+}
+
 type PromotionSubTab = "vouchers" | "flash_sales";
 
 const INPUT_CLASS =
@@ -203,18 +270,43 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
   const [activeTab, setActiveTab] = useState<PromotionSubTab>("vouchers");
   const [vouchers, setVouchers] = useState<AdminVoucherItem[]>([]);
   const [flashSales, setFlashSales] = useState<AdminFlashSaleItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [modalError, setModalError] = useState("");
 
   const [voucherModalOpen, setVoucherModalOpen] = useState(false);
   const [voucherForm, setVoucherForm] = useState<VoucherFormState>(createEmptyVoucherForm);
 
   const [flashSaleModalOpen, setFlashSaleModalOpen] = useState(false);
   const [flashSaleForm, setFlashSaleForm] = useState<FlashSaleFormState>(createEmptyFlashSaleForm);
+  const [catalogProducts, setCatalogProducts] = useState<CatalogProductOption[]>(
+    () => cachedCatalogProducts ?? [],
+  );
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [productsLoadFailed, setProductsLoadFailed] = useState(false);
+
+  const ensureCatalogProductsLoaded = useCallback(async () => {
+    if (cachedCatalogProducts !== null) {
+      setCatalogProducts(cachedCatalogProducts);
+      setProductsLoadFailed(false);
+      return;
+    }
+    setProductsLoading(true);
+    setProductsLoadFailed(false);
+    try {
+      const items = await fetchActiveCatalogProducts();
+      setCatalogProducts(items);
+    } catch {
+      setProductsLoadFailed(true);
+    } finally {
+      setProductsLoading(false);
+    }
+  }, []);
 
   const fetchPromotionsPayload = useCallback(async () => {
     const response = await fetch("/api/admin/vouchers", {
@@ -231,7 +323,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
   }, []);
 
   const loadPromotions = useCallback(async () => {
-    setLoading(true);
+    setRefreshing(true);
     try {
       const { ok, payload } = await fetchPromotionsPayload();
       if (!ok) {
@@ -250,7 +342,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
         message: "Lỗi kết nối khi tải danh sách mã giảm giá và Flash Sale.",
       });
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
   }, [fetchPromotionsPayload]);
 
@@ -279,7 +371,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
         }
       } finally {
         if (!cancelled) {
-          setLoading(false);
+          setInitialLoading(false);
         }
       }
     })();
@@ -287,6 +379,19 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
       cancelled = true;
     };
   }, [fetchPromotionsPayload]);
+
+  useEffect(() => {
+    if (!voucherModalOpen && !flashSaleModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !saving) {
+        setVoucherModalOpen(false);
+        setFlashSaleModalOpen(false);
+        setModalError("");
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [voucherModalOpen, flashSaleModalOpen, saving]);
 
   const stats = useMemo(() => {
     const activeVouchers = vouchers.filter((v) => {
@@ -330,12 +435,14 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
 
   const openCreateVoucher = () => {
     setFeedback(null);
+    setModalError("");
     setVoucherForm(createEmptyVoucherForm());
     setVoucherModalOpen(true);
   };
 
   const openEditVoucher = (voucher: AdminVoucherItem) => {
     setFeedback(null);
+    setModalError("");
     setVoucherForm({
       id: voucher.id,
       code: voucher.code,
@@ -360,6 +467,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
     if (!canManage || saving) return;
 
     setSaving(true);
+    setModalError("");
     setFeedback(null);
     try {
       const startsAtIso = fromDatetimeLocalValue(voucherForm.startsAt);
@@ -390,21 +498,22 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(bodyPayload),
       });
-      const data = (await response.json()) as {
+      const data = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
         message?: string;
         error?: string;
       };
       if (!response.ok || !data.ok) {
-        setFeedback({ type: "error", message: data.error || "Không thể lưu mã giảm giá." });
+        setModalError(data.error || "Không thể lưu mã giảm giá.");
         return;
       }
 
       setVoucherModalOpen(false);
+      setModalError("");
       setFeedback({ type: "success", message: data.message || "Đã lưu mã giảm giá." });
       await loadPromotions();
     } catch {
-      setFeedback({ type: "error", message: "Lỗi kết nối khi lưu mã giảm giá." });
+      setModalError("Lỗi kết nối khi lưu mã giảm giá.");
     } finally {
       setSaving(false);
     }
@@ -439,12 +548,15 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
 
   const openCreateFlashSale = () => {
     setFeedback(null);
+    setModalError("");
     setFlashSaleForm(createEmptyFlashSaleForm());
     setFlashSaleModalOpen(true);
+    void ensureCatalogProductsLoaded();
   };
 
   const openEditFlashSale = (flashSale: AdminFlashSaleItem) => {
     setFeedback(null);
+    setModalError("");
     setFlashSaleForm({
       id: flashSale.id,
       slug: flashSale.slug,
@@ -462,6 +574,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
           : [{ productId: "", salePrice: "", stockLimit: "20" }],
     });
     setFlashSaleModalOpen(true);
+    void ensureCatalogProductsLoaded();
   };
 
   const handleSaveFlashSale = async (event: React.FormEvent) => {
@@ -469,12 +582,13 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
     if (!canManage || saving) return;
 
     setSaving(true);
+    setModalError("");
     setFeedback(null);
     try {
       const startsAtIso = fromDatetimeLocalValue(flashSaleForm.startsAt);
       const endsAtIso = fromDatetimeLocalValue(flashSaleForm.endsAt);
       if (!startsAtIso || !endsAtIso) {
-        setFeedback({ type: "error", message: "Vui lòng chọn đầy đủ thời gian bắt đầu và kết thúc." });
+        setModalError("Vui lòng chọn đầy đủ thời gian bắt đầu và kết thúc.");
         return;
       }
 
@@ -501,17 +615,18 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
           items: validItems,
         }),
       });
-      const data = (await response.json()) as { ok?: boolean; message?: string; error?: string };
+      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
       if (!response.ok || !data.ok) {
-        setFeedback({ type: "error", message: data.error || "Không thể lưu chương trình Flash Sale." });
+        setModalError(data.error || "Không thể lưu chương trình Flash Sale.");
         return;
       }
 
       setFlashSaleModalOpen(false);
+      setModalError("");
       setFeedback({ type: "success", message: data.message || "Đã lưu chương trình Flash Sale." });
       await loadPromotions();
     } catch {
-      setFeedback({ type: "error", message: "Lỗi kết nối khi lưu chương trình Flash Sale." });
+      setModalError("Lỗi kết nối khi lưu chương trình Flash Sale.");
     } finally {
       setSaving(false);
     }
@@ -649,10 +764,10 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
           <button
             type="button"
             onClick={() => void loadPromotions()}
-            disabled={loading}
+            disabled={initialLoading || refreshing}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3.5 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0] disabled:opacity-60"
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            <RefreshCw className={cn("h-3.5 w-3.5", (initialLoading || refreshing) && "animate-spin")} />
             Làm mới
           </button>
           {canManage && activeTab === "vouchers" && (
@@ -709,9 +824,9 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
           }
           contentClassName="p-0"
         >
-          {loading ? (
+          {initialLoading ? (
             <div className="p-8 text-center text-xs text-[#7c685c]">Đang tải danh sách mã giảm giá...</div>
-          ) : filteredVouchers.length === 0 ? (
+          ) : vouchers.length === 0 ? (
             <div className="p-5">
               <EmptyStateCard
                 icon={<Ticket className="h-5 w-5" />}
@@ -728,6 +843,26 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
                       Tạo mã giảm giá
                     </button>
                   ) : undefined
+                }
+              />
+            </div>
+          ) : filteredVouchers.length === 0 ? (
+            <div className="p-5">
+              <EmptyStateCard
+                icon={<Search className="h-5 w-5" />}
+                title="Không tìm thấy mã giảm giá khớp bộ lọc"
+                description="Thử điều chỉnh từ khóa tìm kiếm hoặc đặt lại bộ lọc trạng thái để xem toàn bộ danh sách mã giảm giá."
+                action={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setStatusFilter("all");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+                  >
+                    Xóa bộ lọc
+                  </button>
                 }
               />
             </div>
@@ -834,7 +969,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
           title="Chương trình Flash Sale theo khung giờ"
           description="Cấu hình khung giờ ưu đãi giá sốc và giới hạn số suất bán cho từng sản phẩm."
         >
-          {loading ? (
+          {initialLoading ? (
             <div className="py-8 text-center text-xs text-[#7c685c]">Đang tải danh sách Flash Sale...</div>
           ) : flashSales.length === 0 ? (
             <EmptyStateCard
@@ -866,7 +1001,7 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-bold text-[#3d2e24]">{sale.title}</h3>
+                          <h3 className="font-sans text-sm font-bold text-[#3d2e24]">{sale.title}</h3>
                           <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
                         </div>
                         <p className="mt-0.5 font-mono text-[11px] text-[#7c685c]">/{sale.slug}</p>
@@ -955,13 +1090,17 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
         >
           <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#efe2d4] bg-[#faf5f0] px-5 py-4">
-              <h3 className="text-sm font-bold text-[#3d2e24]">
+              <h3 className="font-sans text-sm font-bold text-[#3d2e24]">
                 {voucherForm.id ? `Chỉnh sửa mã ${voucherForm.code}` : "Tạo mã giảm giá mới"}
               </h3>
               <button
                 type="button"
-                onClick={() => setVoucherModalOpen(false)}
-                className="rounded-lg p-1 text-[#6e5a4f] transition hover:bg-[#efe2d4]"
+                disabled={saving}
+                onClick={() => {
+                  setVoucherModalOpen(false);
+                  setModalError("");
+                }}
+                className="rounded-lg p-1 text-[#6e5a4f] transition hover:bg-[#efe2d4] disabled:opacity-50"
                 aria-label="Đóng hộp thoại"
               >
                 <X className="h-4 w-4" />
@@ -1160,11 +1299,25 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
                 </label>
               </div>
 
+              {modalError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-4">
                 <button
                   type="button"
-                  onClick={() => setVoucherModalOpen(false)}
-                  className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#faf5f0]"
+                  disabled={saving}
+                  onClick={() => {
+                    setVoucherModalOpen(false);
+                    setModalError("");
+                  }}
+                  className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#faf5f0] disabled:opacity-50"
                 >
                   Hủy
                 </button>
@@ -1191,13 +1344,17 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
         >
           <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#e6d5c5] bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#efe2d4] bg-[#faf5f0] px-5 py-4">
-              <h3 className="text-sm font-bold text-[#3d2e24]">
+              <h3 className="font-sans text-sm font-bold text-[#3d2e24]">
                 {flashSaleForm.id ? "Chỉnh sửa Flash Sale" : "Tạo chương trình Flash Sale"}
               </h3>
               <button
                 type="button"
-                onClick={() => setFlashSaleModalOpen(false)}
-                className="rounded-lg p-1 text-[#6e5a4f] transition hover:bg-[#efe2d4]"
+                disabled={saving}
+                onClick={() => {
+                  setFlashSaleModalOpen(false);
+                  setModalError("");
+                }}
+                className="rounded-lg p-1 text-[#6e5a4f] transition hover:bg-[#efe2d4] disabled:opacity-50"
                 aria-label="Đóng hộp thoại"
               >
                 <X className="h-4 w-4" />
@@ -1295,85 +1452,144 @@ export function AdminVouchersPanel({ canManage = true }: AdminVouchersPanelProps
                   </button>
                 </div>
 
-                {flashSaleForm.items.map((item, idx) => (
-                  <div key={idx} className="grid grid-cols-12 items-end gap-2">
-                    <div className="col-span-5">
-                      <label className="mb-0.5 block text-[10px] font-medium text-[#6e5a4f]">Product ID</label>
-                      <input
-                        type="text"
-                        value={item.productId}
-                        onChange={(e) =>
-                          setFlashSaleForm((prev) => ({
-                            ...prev,
-                            items: prev.items.map((row, i) =>
-                              i === idx ? { ...row, productId: e.target.value } : row,
-                            ),
-                          }))
-                        }
-                        placeholder="prod-..."
-                        className={INPUT_CLASS}
-                      />
+                {flashSaleForm.items.map((item, idx) => {
+                  const hasUnknownSelectedId =
+                    item.productId.trim() !== "" &&
+                    !catalogProducts.some((product) => product.id === item.productId);
+                  return (
+                    <div key={idx} className="grid grid-cols-12 items-end gap-2">
+                      <div className="col-span-5">
+                        <label className="mb-0.5 block text-[10px] font-medium text-[#6e5a4f]">
+                          {productsLoadFailed ? "Mã sản phẩm (Product ID)" : "Sản phẩm"}
+                        </label>
+                        {productsLoadFailed ? (
+                          <input
+                            type="text"
+                            value={item.productId}
+                            onChange={(e) =>
+                              setFlashSaleForm((prev) => ({
+                                ...prev,
+                                items: prev.items.map((row, i) =>
+                                  i === idx ? { ...row, productId: e.target.value } : row,
+                                ),
+                              }))
+                            }
+                            placeholder="Nhập Product ID..."
+                            className={INPUT_CLASS}
+                          />
+                        ) : (
+                          <select
+                            value={item.productId}
+                            disabled={productsLoading && catalogProducts.length === 0}
+                            onChange={(e) =>
+                              setFlashSaleForm((prev) => ({
+                                ...prev,
+                                items: prev.items.map((row, i) =>
+                                  i === idx ? { ...row, productId: e.target.value } : row,
+                                ),
+                              }))
+                            }
+                            aria-label="Chọn sản phẩm áp dụng Flash Sale"
+                            className={INPUT_CLASS}
+                          >
+                            <option value="">
+                              {productsLoading && catalogProducts.length === 0
+                                ? "Đang tải danh sách sản phẩm..."
+                                : "-- Chọn sản phẩm --"}
+                            </option>
+                            {hasUnknownSelectedId && (
+                              <option value={item.productId}>
+                                {item.productId} (Không còn trong danh mục hiển thị)
+                              </option>
+                            )}
+                            {catalogProducts.map((product) => (
+                              <option key={product.id} value={product.id}>
+                                {product.sku} — {product.name} ({formatVnd(product.price)})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                      <div className="col-span-3">
+                        <label className="mb-0.5 block text-[10px] font-medium text-[#6e5a4f]">Giá Sale (₫)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={item.salePrice}
+                          onChange={(e) =>
+                            setFlashSaleForm((prev) => ({
+                              ...prev,
+                              items: prev.items.map((row, i) =>
+                                i === idx ? { ...row, salePrice: e.target.value } : row,
+                              ),
+                            }))
+                          }
+                          placeholder="199000"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="mb-0.5 block text-[10px] font-medium text-[#6e5a4f]">Suất bán</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={item.stockLimit}
+                          onChange={(e) =>
+                            setFlashSaleForm((prev) => ({
+                              ...prev,
+                              items: prev.items.map((row, i) =>
+                                i === idx ? { ...row, stockLimit: e.target.value } : row,
+                              ),
+                            }))
+                          }
+                          placeholder="20"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div className="col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFlashSaleForm((prev) => ({
+                              ...prev,
+                              items: prev.items.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="rounded-lg p-2 text-[#8c776b] transition hover:bg-red-50 hover:text-red-600"
+                          aria-label="Xóa sản phẩm khỏi Flash Sale"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="col-span-3">
-                      <label className="mb-0.5 block text-[10px] font-medium text-[#6e5a4f]">Giá Sale (₫)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={item.salePrice}
-                        onChange={(e) =>
-                          setFlashSaleForm((prev) => ({
-                            ...prev,
-                            items: prev.items.map((row, i) =>
-                              i === idx ? { ...row, salePrice: e.target.value } : row,
-                            ),
-                          }))
-                        }
-                        placeholder="199000"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div className="col-span-3">
-                      <label className="mb-0.5 block text-[10px] font-medium text-[#6e5a4f]">Suất bán</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={item.stockLimit}
-                        onChange={(e) =>
-                          setFlashSaleForm((prev) => ({
-                            ...prev,
-                            items: prev.items.map((row, i) =>
-                              i === idx ? { ...row, stockLimit: e.target.value } : row,
-                            ),
-                          }))
-                        }
-                        placeholder="20"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div className="col-span-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFlashSaleForm((prev) => ({
-                            ...prev,
-                            items: prev.items.filter((_, i) => i !== idx),
-                          }))
-                        }
-                        className="rounded-lg p-2 text-[#8c776b] transition hover:bg-red-50 hover:text-red-600"
-                        aria-label="Xóa sản phẩm khỏi Flash Sale"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
+                {productsLoadFailed && (
+                  <p className="text-[11px] text-amber-800">
+                    Không thể tải danh sách sản phẩm tự động. Bạn có thể nhập thủ công Product ID.
+                  </p>
+                )}
               </div>
+
+              {modalError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  <span>{modalError}</span>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 border-t border-[#efe2d4] pt-4">
                 <button
                   type="button"
-                  onClick={() => setFlashSaleModalOpen(false)}
-                  className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#faf5f0]"
+                  disabled={saving}
+                  onClick={() => {
+                    setFlashSaleModalOpen(false);
+                    setModalError("");
+                  }}
+                  className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#faf5f0] disabled:opacity-50"
                 >
                   Hủy
                 </button>

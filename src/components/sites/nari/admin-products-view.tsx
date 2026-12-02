@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,6 +21,7 @@ import {
   ImageIcon,
   Layers,
   Loader2,
+  LogOut,
   Package,
   Pencil,
   Plus,
@@ -26,10 +35,16 @@ import {
 } from "lucide-react";
 import type {
   LiveCatalogOverridesState,
-  LiveProductOverride,
   LiveProductVariant,
   ManagedCatalogProduct,
 } from "@/lib/live-catalog";
+import { clearAuthSession, type AuthSessionUser } from "@/lib/auth";
+import {
+  CLOSED_SESSION_CAPABILITIES,
+  getCachedSessionCapabilities,
+  logoutProviderSession,
+  subscribeSessionCapabilities,
+} from "@/lib/session-capabilities";
 import { AdminBannerEditor } from "@/components/sites/nari/admin-banner-editor";
 import { AdminTableSkeleton } from "@/components/sites/nari/ui-skeletons";
 import {
@@ -71,11 +86,85 @@ interface CatalogResponse {
   products?: ManagedProduct[];
   categories?: CategoryOption[];
   brands?: CategoryOption[];
-  product?: LiveProductOverride;
+  product?: ManagedProduct;
   url?: string;
   deletedSlugs?: string[];
   banners?: LiveCatalogOverridesState["banners"];
   reference?: CategoryOption;
+}
+
+export interface AdminProductsViewProps {
+  initialUser?: AuthSessionUser;
+  initialCatalog?: Partial<CatalogResponse>;
+}
+
+const CATALOG_ADMIN_CACHE_TTL_MS = 45_000;
+
+interface CatalogAdminCacheSnapshot {
+  products: ManagedProduct[];
+  categories: CategoryOption[];
+  brands: CategoryOption[];
+  banners: LiveCatalogOverridesState["banners"] | null;
+  fetchedAt: number;
+}
+
+let catalogAdminCache: CatalogAdminCacheSnapshot | null = null;
+
+function hasValidBanners(
+  value: unknown,
+): value is LiveCatalogOverridesState["banners"] {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    Array.isArray((value as LiveCatalogOverridesState["banners"]).heroSlides) &&
+    Array.isArray((value as LiveCatalogOverridesState["banners"]).sideBanners)
+  );
+}
+
+function isValidCatalogUrl(rawValue: string): boolean {
+  const value = rawValue.trim();
+  if (!value || value.length > 2048) return false;
+  if (
+    value.includes("\\") ||
+    [...value].some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)
+  ) {
+    return false;
+  }
+  if (value.startsWith("/") && !value.startsWith("//")) return true;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const PRODUCT_SLUG_PATTERN = /^[a-z0-9][a-z0-9.-]{0,240}\.html$/;
+
+function AdminImagePreview({
+  src,
+  alt,
+  iconClassName,
+}: {
+  src?: string;
+  alt: string;
+  iconClassName: string;
+}) {
+  const trimmedSrc = src?.trim() || "";
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (!trimmedSrc || failedSrc === trimmedSrc) {
+    return <ImageIcon className={iconClassName} />;
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={trimmedSrc}
+      alt={alt}
+      onError={() => setFailedSrc(trimmedSrc)}
+      className="h-full w-full object-cover"
+    />
+  );
 }
 
 interface ParsedCsvProductRow {
@@ -265,11 +354,15 @@ function parseBulkProductCsv(
       errors.push("Giá gốc phải là số nguyên >= giá bán");
     }
 
-    if (!image || image.length > 2048) {
+    if (!image) {
       errors.push("Thiếu đường dẫn ảnh chính");
+    } else if (!isValidCatalogUrl(image)) {
+      errors.push("Đường dẫn ảnh chính phải bắt đầu bằng / hoặc URL HTTPS hợp lệ");
     }
-    if (slug.length > 246) {
-      errors.push("Slug quá dài (tối đa 246 ký tự)");
+    if (slug) {
+      if (slug.length > 246 || !PRODUCT_SLUG_PATTERN.test(slug)) {
+        errors.push("Slug phải gồm chữ thường không dấu, số, dấu gạch ngang/chấm và kết thúc bằng .html");
+      }
     }
 
     parsedRows.push({
@@ -324,7 +417,7 @@ const emptyProduct = {
 };
 
 const inputClass =
-  "mt-1.5 w-full rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/50 px-3.5 py-2 text-sm text-[#1e1b18] placeholder:text-[#9c877a] transition focus:border-[#b86b4b] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/15 disabled:cursor-not-allowed disabled:bg-[#f6ece3]/70 disabled:text-[#7c685c]";
+  "mt-1.5 w-full rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/50 px-3.5 py-2 text-sm font-normal text-[#1e1b18] placeholder:text-[#9c877a] transition focus:border-[#b86b4b] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#b86b4b]/15 disabled:cursor-not-allowed disabled:bg-[#f6ece3]/70 disabled:text-[#7c685c]";
 
 const ADMIN_PRODUCTS_NAV_GROUPS: BackofficeNavGroup[] = [
   {
@@ -345,6 +438,12 @@ const ADMIN_PRODUCTS_NAV_GROUPS: BackofficeNavGroup[] = [
         id: "analytics_rma",
         label: "Báo cáo & Bảo hành RMA",
         href: "/quan-tri?tab=analytics_rma",
+        icon: "support",
+      },
+      {
+        id: "reviews",
+        label: "Đánh giá & Hỏi đáp",
+        href: "/quan-tri?tab=reviews",
         icon: "support",
       },
     ],
@@ -370,14 +469,15 @@ async function requestCatalog(url: string, init?: RequestInit): Promise<CatalogR
   const data: CatalogResponse = await response.json().catch(() => ({}));
   if (!response.ok || data.ok !== true) {
     if (response.status === 401) {
-      throw new Error("Phiên làm việc chưa khả dụng. Hệ thống đang chờ tích hợp xác thực an toàn.");
+      throw new Error("Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.");
     }
     if (response.status === 403) {
       throw new Error("Bạn không có quyền thực hiện thao tác này.");
     }
     if (response.status === 409) {
       throw new Error(
-        "Sản phẩm đã thay đổi hoặc SKU/đường dẫn đã tồn tại. Tải lại danh mục và mở lại sản phẩm trước khi lưu.",
+        data.error ||
+          "Sản phẩm đã thay đổi hoặc SKU/đường dẫn đã tồn tại. Tải lại danh mục và mở lại sản phẩm trước khi lưu.",
       );
     }
     throw new Error(data.error || "Không thể kết nối dịch vụ quản lý sản phẩm.");
@@ -385,24 +485,62 @@ async function requestCatalog(url: string, init?: RequestInit): Promise<CatalogR
   return data;
 }
 
-export function AdminProductsView() {
+export function AdminProductsView({
+  initialUser,
+  initialCatalog,
+}: AdminProductsViewProps = {}) {
+  const router = useRouter();
+  const hasCompleteInitialCatalog =
+    Array.isArray(initialCatalog?.products) &&
+    Array.isArray(initialCatalog?.categories) &&
+    Array.isArray(initialCatalog?.brands);
+
+  const [initialSeed] = useState<CatalogAdminCacheSnapshot | null>(() => {
+    if (hasCompleteInitialCatalog) {
+      return {
+        products: initialCatalog!.products!,
+        categories: initialCatalog!.categories!,
+        brands: initialCatalog!.brands!,
+        banners: hasValidBanners(initialCatalog?.banners) ? initialCatalog!.banners : null,
+        fetchedAt: Date.now(),
+      };
+    }
+    if (catalogAdminCache) {
+      return catalogAdminCache;
+    }
+    return null;
+  });
+
+  const sessionCapabilities = useSyncExternalStore(
+    subscribeSessionCapabilities,
+    getCachedSessionCapabilities,
+    () => CLOSED_SESSION_CAPABILITIES,
+  );
+
   const [activeTab, setActiveTab] = useState<PageTab>("products");
-  const [products, setProducts] = useState<ManagedProduct[]>([]);
-  const [categories, setCategories] = useState<CategoryOption[]>([]);
-  const [brands, setBrands] = useState<CategoryOption[]>([]);
+  const [products, setProducts] = useState<ManagedProduct[]>(() => initialSeed?.products ?? []);
+  const [categories, setCategories] = useState<CategoryOption[]>(
+    () => initialSeed?.categories ?? [],
+  );
+  const [brands, setBrands] = useState<CategoryOption[]>(() => initialSeed?.brands ?? []);
   const [form, setForm] = useState(emptyProduct);
   const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>([]);
   const [editing, setEditing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("basic");
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(() => initialSeed === null);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
   const [visibility, setVisibility] = useState("visible");
-  const [banners, setBanners] = useState<LiveCatalogOverridesState["banners"] | null>(null);
+  const [banners, setBanners] = useState<LiveCatalogOverridesState["banners"] | null>(
+    () => initialSeed?.banners ?? null,
+  );
+  const [bannerSyncVersion, setBannerSyncVersion] = useState(0);
   const [referenceForm, setReferenceForm] = useState({
     kind: "brand",
     label: "",
@@ -414,6 +552,7 @@ export function AdminProductsView() {
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [csvText, setCsvText] = useState("");
   const [csvFileName, setCsvFileName] = useState("");
+  const [csvFileError, setCsvFileError] = useState("");
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvProgress, setCsvProgress] = useState<{ completed: number; total: number }>({
     completed: 0,
@@ -421,7 +560,7 @@ export function AdminProductsView() {
   });
   const [csvResults, setCsvResults] = useState<Record<number, CsvImportRowResult>>({});
 
-  const busy = loading || saving || uploading || csvImporting;
+  const busy = initialLoading || refreshing || saving || uploading || csvImporting;
 
   const parsedCsv = useMemo(
     () => parseBulkProductCsv(csvText, brands, categories),
@@ -433,37 +572,80 @@ export function AdminProductsView() {
   );
   const invalidCsvRowsCount = parsedCsv.rows.length - validCsvRows.length;
 
-  const loadProducts = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await requestCatalog("/api/admin/products");
-      if (
-        !Array.isArray(data.products) ||
-        !Array.isArray(data.categories) ||
-        !Array.isArray(data.brands)
-      ) {
-        throw new Error("Dữ liệu trả về không hợp lệ.");
+  const categoryLabelBySlug = useMemo(
+    () => new Map(categories.map((cat) => [cat.slug, cat.label])),
+    [categories],
+  );
+  const categoryLabelById = useMemo(
+    () => new Map(categories.map((cat) => [cat.id, cat.label])),
+    [categories],
+  );
+
+  const loadProducts = useCallback(
+    async (options?: { syncBanners?: boolean; background?: boolean }) => {
+      const shouldSyncBanners = Boolean(options?.syncBanners);
+      if (options?.background || catalogAdminCache !== null) {
+        setRefreshing(true);
+      } else {
+        setInitialLoading(true);
       }
-      setProducts(data.products);
-      setCategories(data.categories);
-      setBrands(data.brands);
-      if (
-        data.banners &&
-        Array.isArray(data.banners.heroSlides) &&
-        Array.isArray(data.banners.sideBanners)
-      ) {
-        setBanners(data.banners);
+      setError("");
+      try {
+        const data = await requestCatalog("/api/admin/products");
+        if (
+          !Array.isArray(data.products) ||
+          !Array.isArray(data.categories) ||
+          !Array.isArray(data.brands)
+        ) {
+          throw new Error("Dữ liệu trả về không hợp lệ.");
+        }
+        const nextBanners = hasValidBanners(data.banners) ? data.banners : null;
+        catalogAdminCache = {
+          products: data.products,
+          categories: data.categories,
+          brands: data.brands,
+          banners: nextBanners,
+          fetchedAt: Date.now(),
+        };
+        setProducts(data.products);
+        setCategories(data.categories);
+        setBrands(data.brands);
+        if (nextBanners) {
+          setBanners((prev) => {
+            if (prev === null || shouldSyncBanners) {
+              setBannerSyncVersion((v) => v + 1);
+            }
+            return nextBanners;
+          });
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Không thể tải danh mục.");
+      } finally {
+        setInitialLoading(false);
+        setRefreshing(false);
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Không thể tải danh mục.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
+    if (hasCompleteInitialCatalog && initialSeed) {
+      catalogAdminCache = initialSeed;
+      return;
+    }
+
+    const cacheFresh =
+      catalogAdminCache !== null &&
+      Date.now() - catalogAdminCache.fetchedAt < CATALOG_ADMIN_CACHE_TTL_MS;
+    if (cacheFresh) {
+      return;
+    }
+
     let cancelled = false;
+    const isWarmRefresh = catalogAdminCache !== null;
+    if (isWarmRefresh) {
+      setRefreshing(true);
+    }
     void (async () => {
       try {
         const data = await requestCatalog("/api/admin/products");
@@ -475,15 +657,20 @@ export function AdminProductsView() {
         ) {
           throw new Error("Dữ liệu trả về không hợp lệ.");
         }
+        const nextBanners = hasValidBanners(data.banners) ? data.banners : null;
+        catalogAdminCache = {
+          products: data.products,
+          categories: data.categories,
+          brands: data.brands,
+          banners: nextBanners,
+          fetchedAt: Date.now(),
+        };
         setProducts(data.products);
         setCategories(data.categories);
         setBrands(data.brands);
-        if (
-          data.banners &&
-          Array.isArray(data.banners.heroSlides) &&
-          Array.isArray(data.banners.sideBanners)
-        ) {
-          setBanners(data.banners);
+        if (nextBanners) {
+          setBanners(nextBanners);
+          setBannerSyncVersion((v) => v + 1);
         }
       } catch (cause) {
         if (!cancelled) {
@@ -491,14 +678,56 @@ export function AdminProductsView() {
         }
       } finally {
         if (!cancelled) {
-          setLoading(false);
+          setInitialLoading(false);
+          setRefreshing(false);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasCompleteInitialCatalog, initialSeed]);
+
+  const closeProductDrawer = useCallback(() => {
+    if (busy) return;
+    setDrawerOpen(false);
+    setError("");
+  }, [busy]);
+
+  const closeCsvModal = useCallback(() => {
+    if (csvImporting) return;
+    setCsvModalOpen(false);
+    setCsvFileError("");
+  }, [csvImporting]);
+
+  useEffect(() => {
+    if (!drawerOpen && !csvModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (csvModalOpen && !csvImporting) {
+        closeCsvModal();
+      } else if (drawerOpen && !busy) {
+        closeProductDrawer();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [drawerOpen, csvModalOpen, csvImporting, busy, closeCsvModal, closeProductDrawer]);
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutProviderSession();
+    } catch {
+      // Ignore if already signed out
+    } finally {
+      catalogAdminCache = null;
+      clearAuthSession();
+      router.push("/dang-nhap");
+      router.refresh();
+    }
+  }
 
   async function createReference(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -523,7 +752,7 @@ export function AdminProductsView() {
         `Đã tạo ${referenceForm.kind === "brand" ? "thương hiệu" : "danh mục"}: ${data.reference.label}.`,
       );
       setReferenceForm({ ...referenceForm, label: "", slug: "", parentId: "" });
-      await loadProducts();
+      await loadProducts({ background: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Không thể tạo thương hiệu hoặc danh mục.");
     } finally {
@@ -534,6 +763,7 @@ export function AdminProductsView() {
   function openBulkCsvModal() {
     setCsvText("");
     setCsvFileName("");
+    setCsvFileError("");
     setCsvProgress({ completed: 0, total: 0 });
     setCsvResults({});
     setCsvModalOpen(true);
@@ -552,7 +782,7 @@ export function AdminProductsView() {
         sampleCategory,
         "285000",
         "350000",
-        "/sites/nari/images/placeholder-product.jpg",
+        "/nari-home-banner.jpg",
         "Làm sạch sâu, cân bằng độ pH tự nhiên cho làn da nhạy cảm.",
       ]
         .map(escapeCsvCell)
@@ -565,7 +795,7 @@ export function AdminProductsView() {
         sampleCategory,
         "420000",
         "495000",
-        "/sites/nari/images/placeholder-product.jpg",
+        "/nari-home-banner.jpg",
         "Cấp ẩm đa tầng, hỗ trợ phục hồi hàng rào bảo vệ da.",
       ]
         .map(escapeCsvCell)
@@ -587,8 +817,9 @@ export function AdminProductsView() {
 
   async function handleCsvFileSelected(file: File | undefined) {
     if (!file) return;
+    setCsvFileError("");
     if (file.size > 2 * 1024 * 1024) {
-      setError("Tệp CSV vượt quá giới hạn 2 MB.");
+      setCsvFileError("Tệp CSV vượt quá giới hạn 2 MB. Vui lòng chia nhỏ tệp và thử lại.");
       return;
     }
     const content = await file.text();
@@ -604,6 +835,7 @@ export function AdminProductsView() {
     setCsvImporting(true);
     setCsvProgress({ completed: 0, total: validCsvRows.length });
     setCsvResults({});
+    setCsvFileError("");
     setError("");
     setNotice("");
 
@@ -614,6 +846,9 @@ export function AdminProductsView() {
     for (let idx = 0; idx < validCsvRows.length; idx += 1) {
       const row = validCsvRows[idx];
       const existing = existingBySku.get(row.sku.toLowerCase());
+      const mergedImages = existing
+        ? [...new Set([row.image, ...(existing.images || []).filter(Boolean)])].slice(0, 30)
+        : [row.image];
       try {
         const data = await requestCatalog("/api/admin/products", {
           method: "POST",
@@ -632,7 +867,7 @@ export function AdminProductsView() {
             price: row.price,
             old: row.old,
             image: row.image,
-            images: [row.image],
+            images: mergedImages,
             description: row.description,
             englishName: existing?.englishName || "",
             overviewHtml: existing?.overviewHtml || "",
@@ -644,6 +879,7 @@ export function AdminProductsView() {
         if (!data.product?.slug) {
           throw new Error("Máy chủ chưa xác nhận sản phẩm đã lưu.");
         }
+        existingBySku.set(row.sku.toLowerCase(), data.product);
         successCount += 1;
         setCsvResults((prev) => ({
           ...prev,
@@ -673,7 +909,7 @@ export function AdminProductsView() {
           failCount > 0 ? `, lỗi ${failCount} dòng` : ""
         }.`,
       );
-      await loadProducts();
+      await loadProducts({ background: true });
     }
   }
 
@@ -688,6 +924,10 @@ export function AdminProductsView() {
   }
 
   function editProduct(product: ManagedProduct) {
+    const primaryImage = (product.image || "").trim();
+    const extraGalleryImages = (product.images || [])
+      .map((img) => img.trim())
+      .filter((img) => Boolean(img) && img !== primaryImage);
     setForm({
       id: product.id || "",
       expectedUpdatedAt: product.updatedAt,
@@ -700,10 +940,10 @@ export function AdminProductsView() {
       category: product.category,
       price: String(product.price),
       old: String(product.old),
-      image: product.image,
+      image: primaryImage,
       description: product.description || "",
       englishName: product.englishName || "",
-      imagesText: (product.images || []).join("\n"),
+      imagesText: extraGalleryImages.join("\n"),
       overviewHtml: product.overviewHtml || "",
       ingredientsHtml: product.ingredientsHtml || "",
       usageHtml: product.usageHtml || "",
@@ -734,33 +974,77 @@ export function AdminProductsView() {
     setError("");
     setNotice("");
 
-    if (!form.name.trim() || !form.sku.trim() || !form.brandId || !form.categoryId || form.price === "") {
+    const cleanName = form.name.trim();
+    const cleanSku = form.sku.trim();
+    const cleanSlug = form.slug.trim();
+    const priceRaw = form.price.trim();
+    const oldRaw = form.old.trim();
+
+    if (!cleanName || cleanName.length > 300) {
       setDrawerTab("basic");
-      setError("Vui lòng điền đầy đủ Tên sản phẩm, SKU, Thương hiệu, Danh mục và Giá bán.");
+      setError("Vui lòng nhập Tên sản phẩm hợp lệ (tối đa 300 ký tự).");
       return;
     }
-    if (!form.image.trim()) {
-      setDrawerTab("media");
-      setError("Vui lòng cung cấp đường dẫn ảnh chính hoặc tải ảnh lên.");
+    if (!cleanSku || !SKU_PATTERN.test(cleanSku)) {
+      setDrawerTab("basic");
+      setError("SKU không hợp lệ (chỉ gồm chữ cái không dấu, số, _ hoặc -, tối đa 80 ký tự).");
+      return;
+    }
+    if (cleanSlug && (cleanSlug.length > 246 || !PRODUCT_SLUG_PATTERN.test(cleanSlug))) {
+      setDrawerTab("basic");
+      setError("Đường dẫn (slug) không hợp lệ (chữ thường không dấu, số, -/. và kết thúc bằng .html).");
+      return;
+    }
+    if (!form.brandId || !form.categoryId) {
+      setDrawerTab("basic");
+      setError("Vui lòng chọn đầy đủ Thương hiệu và Danh mục.");
+      return;
+    }
+    if (priceRaw === "") {
+      setDrawerTab("basic");
+      setError("Vui lòng nhập Giá bán (VND).");
       return;
     }
 
-    const price = Number(form.price);
-    const old = form.old === "" ? price : Number(form.old);
+    const price = Number(priceRaw);
+    const old = oldRaw === "" ? price : Number(oldRaw);
     if (!Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(old) || old < price) {
       setDrawerTab("basic");
       setError("Giá phải là số nguyên VND không âm; giá gốc phải lớn hơn hoặc bằng giá bán.");
       return;
     }
-    const gallery = [
-      ...new Set([
-        form.image,
-        ...form.imagesText
-          .split("\n")
-          .map((image) => image.trim())
-          .filter(Boolean),
-      ]),
-    ];
+
+    const primaryImage = form.image.trim();
+    if (!primaryImage) {
+      setDrawerTab("media");
+      setError("Vui lòng cung cấp đường dẫn ảnh chính hoặc tải ảnh lên.");
+      return;
+    }
+    if (!isValidCatalogUrl(primaryImage)) {
+      setDrawerTab("media");
+      setError("Đường dẫn ảnh chính phải bắt đầu bằng / hoặc URL HTTPS hợp lệ (không chứa khoảng trắng).");
+      return;
+    }
+
+    const extraGallery = form.imagesText
+      .split("\n")
+      .map((image) => image.trim())
+      .filter(Boolean);
+    const invalidGalleryUrl = extraGallery.find((image) => !isValidCatalogUrl(image));
+    if (invalidGalleryUrl) {
+      setDrawerTab("media");
+      setError(
+        `Đường dẫn ảnh bổ sung không hợp lệ: "${invalidGalleryUrl}". Chỉ nhận đường dẫn /nội-bộ hoặc URL HTTPS.`,
+      );
+      return;
+    }
+    const gallery = [...new Set([primaryImage, ...extraGallery])];
+    if (gallery.length > 30) {
+      setDrawerTab("media");
+      setError("Album tối đa 30 ảnh, gồm ảnh chính.");
+      return;
+    }
+
     const specs = form.specsText
       .split("\n")
       .filter((line) => line.trim())
@@ -772,48 +1056,76 @@ export function AdminProductsView() {
           valid: separator > 0,
         };
       });
-    if (specs.some((spec) => !spec.valid || !spec.value)) {
+    if (specs.some((spec) => !spec.valid || !spec.label || !spec.value)) {
       setDrawerTab("details");
       setError("Mỗi thông số cần có tên và giá trị ngăn cách bằng dấu |.");
       return;
     }
-    if (gallery.length > 30) {
-      setDrawerTab("media");
-      setError("Album tối đa 30 ảnh, gồm ảnh chính.");
+    if (specs.length > 100) {
+      setDrawerTab("details");
+      setError("Tối đa 100 dòng thông số kỹ thuật.");
       return;
     }
 
     const parsedVariants: LiveProductVariant[] = [];
+    const seenVariantSkus = new Set<string>();
     for (let idx = 0; idx < variantDrafts.length; idx += 1) {
       const draft = variantDrafts[idx];
       const vSku = draft.sku.trim();
       const vLabel = draft.variantLabel.trim();
       const vOption = draft.optionType.trim() || "Dung tích";
-      const vPrice = Number(draft.price);
-      const vOld = draft.old.trim() === "" ? vPrice : Number(draft.old);
+      const vPriceRaw = draft.price.trim();
+      const vOldRaw = draft.old.trim();
+      const vImageUrl = draft.imageUrl.trim();
+
+      if (!vSku || !SKU_PATTERN.test(vSku)) {
+        setDrawerTab("variants");
+        setError(`Biến thể #${idx + 1}: SKU không hợp lệ (chỉ gồm chữ không dấu, số, _ hoặc -).`);
+        return;
+      }
+      const skuKey = vSku.toLowerCase();
+      if (seenVariantSkus.has(skuKey)) {
+        setDrawerTab("variants");
+        setError(`Biến thể #${idx + 1}: SKU "${vSku}" bị trùng với biến thể khác.`);
+        return;
+      }
+      seenVariantSkus.add(skuKey);
+
+      if (!vLabel || vLabel.length > 120) {
+        setDrawerTab("variants");
+        setError(`Biến thể #${idx + 1}: Vui lòng nhập tên phân loại (tối đa 120 ký tự).`);
+        return;
+      }
+      if (vPriceRaw === "") {
+        setDrawerTab("variants");
+        setError(`Biến thể #${idx + 1}: Vui lòng nhập giá bán (VND).`);
+        return;
+      }
+      const vPrice = Number(vPriceRaw);
+      const vOld = vOldRaw === "" ? vPrice : Number(vOldRaw);
       if (
-        !vSku ||
-        !SKU_PATTERN.test(vSku) ||
-        !vLabel ||
         !Number.isSafeInteger(vPrice) ||
         vPrice < 0 ||
         !Number.isSafeInteger(vOld) ||
         vOld < vPrice
       ) {
         setDrawerTab("variants");
-        setError(
-          `Biến thể #${idx + 1} chưa hợp lệ (kiểm tra SKU không dấu, tên biến thể và giá bán <= giá gốc).`,
-        );
+        setError(`Biến thể #${idx + 1}: Giá bán phải là số nguyên không âm và giá gốc >= giá bán.`);
+        return;
+      }
+      if (vImageUrl && !isValidCatalogUrl(vImageUrl)) {
+        setDrawerTab("variants");
+        setError(`Biến thể #${idx + 1}: Ảnh riêng phải là đường dẫn /nội-bộ hoặc URL HTTPS hợp lệ.`);
         return;
       }
       parsedVariants.push({
-        id: draft.id.trim() || `${form.id || "new"}:variant:${vSku.toLowerCase()}`,
+        id: draft.id.trim() || "",
         sku: vSku,
         variantLabel: vLabel,
         optionType: vOption,
         price: vPrice,
         old: vOld,
-        imageUrl: draft.imageUrl.trim() || undefined,
+        imageUrl: vImageUrl || undefined,
         sortOrder: idx,
         isActive: true,
       });
@@ -830,7 +1142,10 @@ export function AdminProductsView() {
         body: JSON.stringify({
           action: "upsert_product",
           ...productFields,
-          slug: form.slug || undefined,
+          name: cleanName,
+          sku: cleanSku,
+          slug: cleanSlug || undefined,
+          image: primaryImage,
           price,
           old,
           images: gallery,
@@ -844,7 +1159,7 @@ export function AdminProductsView() {
       setVariantDrafts([]);
       setEditing(false);
       setDrawerOpen(false);
-      await loadProducts();
+      await loadProducts({ background: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Không thể lưu sản phẩm.");
     } finally {
@@ -876,10 +1191,11 @@ export function AdminProductsView() {
       setNotice(`${product.isDeleted ? "Đã khôi phục" : "Đã ẩn"} sản phẩm: ${product.name}.`);
       if (form.slug === product.slug) {
         setForm(emptyProduct);
+        setVariantDrafts([]);
         setEditing(false);
         setDrawerOpen(false);
       }
-      await loadProducts();
+      await loadProducts({ background: true });
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Không thể thay đổi trạng thái sản phẩm.",
@@ -899,17 +1215,23 @@ export function AdminProductsView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "update_banners", ...nextBanners }),
       });
-      if (
-        !data.banners ||
-        !Array.isArray(data.banners.heroSlides) ||
-        !Array.isArray(data.banners.sideBanners)
-      ) {
+      if (!hasValidBanners(data.banners)) {
         throw new Error("Máy chủ chưa xác nhận danh sách banner.");
       }
       setBanners(data.banners);
+      setBannerSyncVersion((v) => v + 1);
+      if (catalogAdminCache) {
+        catalogAdminCache = {
+          ...catalogAdminCache,
+          banners: data.banners,
+          fetchedAt: Date.now(),
+        };
+      }
       setNotice("Máy chủ đã lưu banner trang chủ.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Không thể lưu banner.");
+      const message = cause instanceof Error ? cause.message : "Không thể lưu banner.";
+      setError(message);
+      throw cause instanceof Error ? cause : new Error(message);
     } finally {
       setSaving(false);
     }
@@ -965,9 +1287,31 @@ export function AdminProductsView() {
     [products, visibility, query],
   );
 
+  const userLabel =
+    initialUser?.fullName ||
+    initialUser?.email ||
+    (sessionCapabilities.authenticated ? sessionCapabilities.email || "Quản trị viên" : undefined);
+  const roleLabel = initialUser
+    ? initialUser.role === "admin"
+      ? "Admin ERP"
+      : initialUser.role === "warehouse_staff"
+        ? "Quản lý Kho"
+        : initialUser.role === "customer"
+          ? "Khách hàng"
+          : initialUser.roleLabel
+    : sessionCapabilities.authenticated
+      ? "Admin ERP"
+      : undefined;
+  const branchLabel =
+    initialUser?.branchName ||
+    (initialUser || sessionCapabilities.authenticated ? "Toàn hệ thống Nari Home" : undefined);
+
   return (
     <BackofficeShell
       sectionLabel="Quản trị ERP"
+      userLabel={userLabel}
+      roleLabel={roleLabel}
+      branchLabel={branchLabel}
       navGroups={ADMIN_PRODUCTS_NAV_GROUPS}
       topbarActions={
         <>
@@ -975,12 +1319,12 @@ export function AdminProductsView() {
             type="button"
             disabled={busy}
             onClick={() => {
-              void loadProducts();
+              void loadProducts({ syncBanners: true, background: true });
             }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0] disabled:opacity-50"
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-            <span>{loading ? "Đang tải…" : "Đồng bộ"}</span>
+            <RefreshCw className={cn("h-3.5 w-3.5", (initialLoading || refreshing) && "animate-spin")} />
+            <span>{initialLoading || refreshing ? "Đang tải…" : "Đồng bộ"}</span>
           </button>
           <button
             type="button"
@@ -990,6 +1334,17 @@ export function AdminProductsView() {
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Thêm sản phẩm</span>
+          </button>
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={() => {
+              void handleLogout();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{loggingOut ? "Đang thoát…" : "Đăng xuất"}</span>
           </button>
         </>
       }
@@ -1148,7 +1503,7 @@ export function AdminProductsView() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18] disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>+ Thêm sản phẩm</span>
+                  <span>Thêm sản phẩm</span>
                 </button>
               </div>
             }
@@ -1191,7 +1546,7 @@ export function AdminProductsView() {
               </div>
             )}
 
-            {loading ? (
+            {initialLoading ? (
               <AdminTableSkeleton rows={5} />
             ) : filtered.length === 0 ? (
               <EmptyStateCard
@@ -1236,16 +1591,11 @@ export function AdminProductsView() {
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-3">
                             <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#e6d5c5] bg-[#faf5f0]">
-                              {product.image ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={product.image}
-                                  alt={product.name}
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <ImageIcon className="h-4 w-4 text-[#9e7656]" />
-                              )}
+                              <AdminImagePreview
+                                src={product.image}
+                                alt={product.name}
+                                iconClassName="h-4 w-4 text-[#9e7656]"
+                              />
                             </div>
                             <div className="min-w-0">
                               <p className="max-w-[320px] truncate font-semibold text-[#1e1b18]">
@@ -1261,7 +1611,9 @@ export function AdminProductsView() {
                           <span className="font-semibold text-[#3d2e24]">{product.brand || "—"}</span>
                           {product.category && (
                             <span className="mt-0.5 block text-[11px] text-[#7c685c]">
-                              {product.category}
+                              {categoryLabelById.get(product.categoryId) ||
+                                categoryLabelBySlug.get(product.category) ||
+                                product.category}
                             </span>
                           )}
                         </td>
@@ -1287,7 +1639,7 @@ export function AdminProductsView() {
                               disabled={busy || product.isDeleted}
                               onClick={() => editProduct(product)}
                               aria-label={`Sửa ${product.name}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:border-[#b86b4b] hover:bg-[#faf5f0] disabled:opacity-40"
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:border-[#b86b4b] hover:bg-[#faf5f0] disabled:opacity-40"
                             >
                               <Pencil className="h-3 w-3" />
                               <span>Sửa</span>
@@ -1300,7 +1652,7 @@ export function AdminProductsView() {
                               }}
                               aria-label={`${product.isDeleted ? "Khôi phục" : "Ẩn"} ${product.name}`}
                               className={cn(
-                                "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-40",
+                                "inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-40",
                                 product.isDeleted
                                   ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                                   : "border-[#e6d5c5] bg-[#faf5f0] text-[#6e5a4f] hover:border-red-200 hover:bg-red-50 hover:text-red-700",
@@ -1341,7 +1693,7 @@ export function AdminProductsView() {
               description="Đường dẫn dùng chữ thường không dấu và dấu gạch ngang; có thể kết thúc bằng .html."
             >
               <form onSubmit={createReference}>
-                <fieldset disabled={busy} className="space-y-4">
+                <fieldset disabled={busy} className="min-w-0 space-y-4">
                   <label className="block text-xs font-semibold text-[#5c493e]">
                     Loại dữ liệu
                     <select
@@ -1483,30 +1835,28 @@ export function AdminProductsView() {
       )}
 
       {/* ================================================================= */}
-      {/* TAB 3: BANNER TRANG CHỦ                                           */}
+      {/* TAB 3: BANNER TRANG CHỦ (kept mounted once loaded to preserve edits) */}
       {/* ================================================================= */}
-      {activeTab === "banners" && (
-        <div>
-          {banners ? (
-            <AdminBannerEditor
-              key={JSON.stringify(banners)}
-              initialBanners={banners}
-              disabled={busy}
-              onSave={saveBanners}
-            />
-          ) : loading ? (
-            <SectionCard title="Banner trang chủ">
-              <AdminTableSkeleton rows={3} />
-            </SectionCard>
-          ) : (
-            <EmptyStateCard
-              icon={<ImageIcon className="h-6 w-6" />}
-              title="Chưa tải được cấu hình banner"
-              description="Nhấn Đồng bộ ở thanh công cụ phía trên để tải dữ liệu banner trang chủ."
-            />
-          )}
-        </div>
-      )}
+      <div className={activeTab === "banners" ? "" : "hidden"}>
+        {banners ? (
+          <AdminBannerEditor
+            initialBanners={banners}
+            serverSyncVersion={bannerSyncVersion}
+            disabled={busy}
+            onSave={saveBanners}
+          />
+        ) : initialLoading ? (
+          <SectionCard title="Banner trang chủ">
+            <AdminTableSkeleton rows={3} />
+          </SectionCard>
+        ) : (
+          <EmptyStateCard
+            icon={<ImageIcon className="h-6 w-6" />}
+            title="Chưa tải được cấu hình banner"
+            description="Nhấn Đồng bộ ở thanh công cụ phía trên để tải dữ liệu banner trang chủ."
+          />
+        )}
+      </div>
 
       {/* ================================================================= */}
       {/* MODAL: NHẬP CSV HÀNG LOẠT                                         */}
@@ -1515,7 +1865,7 @@ export function AdminProductsView() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
             className="fixed inset-0 bg-[#1e1b18]/50 backdrop-blur-[2px]"
-            onClick={() => !csvImporting && setCsvModalOpen(false)}
+            onClick={closeCsvModal}
           />
           <div
             role="dialog"
@@ -1525,17 +1875,17 @@ export function AdminProductsView() {
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between gap-3 border-b border-[#efe2d4] bg-[#faf5f0] px-6 py-4">
-              <div>
+              <div className="min-w-0">
                 <h2
                   id="bulk-csv-modal-title"
                   className="flex items-center gap-2 font-display text-lg font-semibold text-[#3d2e24]"
                 >
-                  <FileSpreadsheet className="h-5 w-5 text-[#b86b4b]" />
+                  <FileSpreadsheet className="h-5 w-5 shrink-0 text-[#b86b4b]" />
                   <span>Nhập sản phẩm hàng loạt từ CSV</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-[#6e5a4f]">
                   Cột chuẩn:{" "}
-                  <code className="rounded bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[11px] text-[#3d2e24]">
+                  <code className="break-all rounded bg-[#f6ece3] px-1.5 py-0.5 font-mono text-[11px] text-[#3d2e24]">
                     sku,slug,name,brand,category,price,old,image,description
                   </code>
                 </p>
@@ -1543,9 +1893,9 @@ export function AdminProductsView() {
               <button
                 type="button"
                 disabled={csvImporting}
-                onClick={() => setCsvModalOpen(false)}
+                onClick={closeCsvModal}
                 aria-label="Đóng cửa sổ nhập CSV"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#e6d5c5] bg-white text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#e6d5c5] bg-white text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1553,6 +1903,26 @@ export function AdminProductsView() {
 
             {/* Modal Content */}
             <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+              {csvFileError && (
+                <div
+                  role="alert"
+                  className="flex items-start justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+                >
+                  <span className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                    <span>{csvFileError}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCsvFileError("")}
+                    aria-label="Đóng thông báo lỗi tệp CSV"
+                    className="rounded-lg p-0.5 text-red-600 hover:bg-red-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Actions row: Upload file + Download sample */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/70 p-4">
                 <div className="flex flex-wrap items-center gap-3">
@@ -1602,11 +1972,12 @@ export function AdminProductsView() {
                   value={csvText}
                   onChange={(e) => {
                     setCsvText(e.target.value);
+                    setCsvFileError("");
                     setCsvResults({});
                     setCsvProgress({ completed: 0, total: 0 });
                   }}
                   placeholder={
-                    'sku,slug,name,brand,category,price,old,image,description\nNARI-001,,Sữa rửa mặt dịu nhẹ,La Roche-Posay,cham-soc-da-mat.html,285000,350000,/sites/nari/images/sample.jpg,"Làm sạch sâu, dịu nhẹ"'
+                    'sku,slug,name,brand,category,price,old,image,description\nNARI-001,,Sữa rửa mặt dịu nhẹ,La Roche-Posay,cham-soc-da-mat.html,285000,350000,/nari-home-banner.jpg,"Làm sạch sâu, dịu nhẹ"'
                   }
                   className={`${inputClass} font-mono text-xs`}
                 />
@@ -1747,7 +2118,7 @@ export function AdminProductsView() {
                 <button
                   type="button"
                   disabled={csvImporting}
-                  onClick={() => setCsvModalOpen(false)}
+                  onClick={closeCsvModal}
                   className="rounded-xl border border-[#e6d5c5] bg-white px-4 py-2 text-xs font-semibold text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
                 >
                   Đóng
@@ -1787,7 +2158,7 @@ export function AdminProductsView() {
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
             className="fixed inset-0 bg-[#1e1b18]/50 backdrop-blur-[2px]"
-            onClick={() => !busy && setDrawerOpen(false)}
+            onClick={closeProductDrawer}
           />
           <aside
             role="dialog"
@@ -1813,9 +2184,9 @@ export function AdminProductsView() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setDrawerOpen(false)}
+                onClick={closeProductDrawer}
                 aria-label="Đóng ngăn kéo chỉnh sửa"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#e6d5c5] bg-white text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#e6d5c5] bg-white text-[#5c493e] transition hover:bg-[#f6ece3] disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1851,7 +2222,7 @@ export function AdminProductsView() {
             </div>
 
             {/* Form Body */}
-            <form onSubmit={saveProduct} className="flex min-h-0 flex-1 flex-col">
+            <form onSubmit={saveProduct} noValidate className="flex min-h-0 flex-1 flex-col">
               <div className="flex-1 overflow-y-auto px-6 py-5">
                 {error && (
                   <div
@@ -1861,8 +2232,17 @@ export function AdminProductsView() {
                     {error}
                   </div>
                 )}
+                {notice && (
+                  <div
+                    role="status"
+                    className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                    <span>{notice}</span>
+                  </div>
+                )}
 
-                <fieldset disabled={busy}>
+                <fieldset disabled={busy} className="min-w-0">
                   {/* SUB-TAB 1: BASIC */}
                   <div className={drawerTab === "basic" ? "grid gap-4 sm:grid-cols-2" : "hidden"}>
                     <label className="text-xs font-semibold text-[#5c493e] sm:col-span-2">
@@ -2126,16 +2506,11 @@ export function AdminProductsView() {
                   <div className={drawerTab === "media" ? "space-y-4" : "hidden"}>
                     <div className="flex flex-col gap-4 rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/60 p-4 sm:flex-row sm:items-center">
                       <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#e6d5c5] bg-white">
-                        {form.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={form.image}
-                            alt={form.name || "Ảnh sản phẩm"}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <ImageIcon className="h-7 w-7 text-[#9e7656]" />
-                        )}
+                        <AdminImagePreview
+                          src={form.image}
+                          alt={form.name || "Ảnh sản phẩm"}
+                          iconClassName="h-7 w-7 text-[#9e7656]"
+                        />
                       </div>
                       <div className="flex-1 space-y-2">
                         <p className="text-xs font-semibold text-[#3d2e24]">
@@ -2261,7 +2636,7 @@ export function AdminProductsView() {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => setDrawerOpen(false)}
+                    onClick={closeProductDrawer}
                     className="rounded-xl px-4 py-2 text-xs font-semibold text-[#6e5a4f] transition hover:bg-[#efe2d4]/60"
                   >
                     Hủy

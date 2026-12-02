@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Banknote,
@@ -385,6 +385,13 @@ export function AdminAnalyticsRmaPanel({
     [noteDrafts, rmaStatusFilter],
   );
 
+  const handleRmaSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setRmaLoading(true);
+    setRmaAppliedSearch(rmaSearch.trim());
+    setRmaRefreshKey((n) => n + 1);
+  };
+
   const dailySeries = useMemo(() => analytics?.dailySeries ?? [], [analytics]);
   const maxDailyRevenue = useMemo(
     () => dailySeries.reduce((max, point) => Math.max(max, point.revenue), 0),
@@ -415,7 +422,7 @@ export function AdminAnalyticsRmaPanel({
           title="Báo cáo Doanh thu & Kinh doanh Live"
           description={
             analytics
-              ? `Dữ liệu thực tế từ PostgreSQL trong ${analytics.windowDays} ngày gần nhất${
+              ? `Dữ liệu thực tế từ hệ thống trong ${analytics.windowDays} ngày gần nhất${
                   analytics.scopedBranchId ? ` · Chi nhánh: ${analytics.scopedBranchId}` : " · Toàn hệ thống"
                 } · Cập nhật lúc ${formatDateTime(analytics.generatedAt)}`
               : "Tổng hợp doanh thu thực thu, đơn hàng, hiệu suất chi nhánh và SKU bán chạy theo thời gian thực."
@@ -522,7 +529,7 @@ export function AdminAnalyticsRmaPanel({
               <div className="rounded-2xl border border-[#efe2d4] bg-[#faf5f0]/50 p-4">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="flex items-center gap-1.5 text-xs font-bold text-[#3d2e24]">
+                    <h3 className="flex items-center gap-1.5 font-sans text-xs font-bold text-[#3d2e24]">
                       <BarChart3 className="h-4 w-4 text-[#b86b4b]" />
                       <span>Biểu đồ doanh thu theo ngày ({analytics.windowDays} ngày)</span>
                     </h3>
@@ -543,51 +550,74 @@ export function AdminAnalyticsRmaPanel({
                     className="py-8"
                   />
                 ) : (
-                  <div>
-                    <div className="flex h-48 items-end gap-1 border-b border-[#e6d5c5] pb-1 pt-4">
-                      {dailySeries.map((point) => {
-                        const pct =
-                          maxDailyRevenue > 0
-                            ? Math.max(point.revenue > 0 ? 6 : 2, Math.round((point.revenue / maxDailyRevenue) * 100))
-                            : 2;
-                        return (
-                          <div
-                            key={point.date}
-                            className="group relative flex h-full flex-1 flex-col items-center justify-end"
-                            title={`${formatShortDay(point.date)}: ${formatVnd(point.revenue)} (${point.orders} đơn)`}
-                          >
-                            <div className="pointer-events-none absolute -top-10 z-10 hidden whitespace-nowrap rounded-lg bg-[#3d2e24] px-2 py-1 text-[10px] font-medium text-[#faf5f0] shadow-md group-hover:block">
-                              {formatShortDay(point.date)} · {formatCompactVnd(point.revenue)} ·{" "}
-                              {point.orders} đơn
-                            </div>
+                  <div className="overflow-x-auto pb-1">
+                    <div className={cn("pt-9", dailySeries.length > 30 ? "min-w-[640px]" : "w-full")}>
+                      <div
+                        className={cn(
+                          "flex h-48 items-end border-b border-[#e6d5c5] pb-1 pt-2",
+                          dailySeries.length > 30 ? "gap-px" : "gap-1",
+                        )}
+                      >
+                        {dailySeries.map((point, index) => {
+                          const pct =
+                            maxDailyRevenue > 0
+                              ? Math.max(point.revenue > 0 ? 6 : 2, Math.round((point.revenue / maxDailyRevenue) * 100))
+                              : 2;
+                          const isLeadingEdge = index < 3;
+                          const isTrailingEdge = index >= dailySeries.length - 3;
+                          return (
                             <div
-                              className={cn(
-                                "w-full max-w-[28px] rounded-t-md transition-all",
-                                point.revenue > 0
-                                  ? "bg-gradient-to-t from-[#3d2e24] to-[#b86b4b] group-hover:from-[#2a1f18] group-hover:to-[#c97a58]"
-                                  : "bg-[#e6d5c5]/70",
-                              )}
-                              style={{ height: `${pct}%` }}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <div className="mt-2 flex items-center justify-between gap-1 text-[10px] text-[#7c685c]">
-                      {dailySeries.map((point, index) => {
-                        const showLabel =
-                          index === 0 ||
-                          index === dailySeries.length - 1 ||
-                          index % labelStep === 0;
-                        return (
-                          <span
-                            key={point.date}
-                            className="flex-1 truncate text-center font-mono"
-                          >
-                            {showLabel ? formatShortDay(point.date) : ""}
-                          </span>
-                        );
-                      })}
+                              key={point.date}
+                              className="group relative flex h-full flex-1 flex-col items-center justify-end"
+                              title={`${formatShortDay(point.date)}: ${formatVnd(point.revenue)} (${point.orders} đơn)`}
+                            >
+                              <div
+                                className={cn(
+                                  "pointer-events-none absolute -top-9 z-10 hidden whitespace-nowrap rounded-lg bg-[#3d2e24] px-2 py-1 text-[10px] font-medium text-[#faf5f0] shadow-md group-hover:block",
+                                  isLeadingEdge
+                                    ? "left-0 translate-x-0"
+                                    : isTrailingEdge
+                                      ? "right-0 left-auto translate-x-0"
+                                      : "left-1/2 -translate-x-1/2",
+                                )}
+                              >
+                                {formatShortDay(point.date)} · {formatCompactVnd(point.revenue)} ·{" "}
+                                {point.orders} đơn
+                              </div>
+                              <div
+                                className={cn(
+                                  "w-full max-w-[28px] rounded-t-md transition-all",
+                                  point.revenue > 0
+                                    ? "bg-gradient-to-t from-[#3d2e24] to-[#b86b4b] group-hover:from-[#2a1f18] group-hover:to-[#c97a58]"
+                                    : "bg-[#e6d5c5]/70",
+                                )}
+                                style={{ height: `${pct}%` }}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div
+                        className={cn(
+                          "mt-2 flex items-center justify-between text-[10px] text-[#7c685c]",
+                          dailySeries.length > 30 ? "gap-px" : "gap-1",
+                        )}
+                      >
+                        {dailySeries.map((point, index) => {
+                          const showLabel =
+                            index === 0 ||
+                            index === dailySeries.length - 1 ||
+                            index % labelStep === 0;
+                          return (
+                            <span
+                              key={point.date}
+                              className="flex-1 truncate text-center font-mono"
+                            >
+                              {showLabel ? formatShortDay(point.date) : ""}
+                            </span>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -598,7 +628,7 @@ export function AdminAnalyticsRmaPanel({
                 {/* Branch Revenue Table */}
                 <div className="rounded-2xl border border-[#efe2d4] bg-white p-4 lg:col-span-7">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-1.5 text-xs font-bold text-[#3d2e24]">
+                    <h3 className="flex items-center gap-1.5 font-sans text-xs font-bold text-[#3d2e24]">
                       <Building2 className="h-4 w-4 text-[#b86b4b]" />
                       <span>Doanh thu theo chi nhánh</span>
                     </h3>
@@ -664,7 +694,7 @@ export function AdminAnalyticsRmaPanel({
                 {/* Payment Method Breakdown */}
                 <div className="rounded-2xl border border-[#efe2d4] bg-white p-4 lg:col-span-5">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-1.5 text-xs font-bold text-[#3d2e24]">
+                    <h3 className="flex items-center gap-1.5 font-sans text-xs font-bold text-[#3d2e24]">
                       <CreditCard className="h-4 w-4 text-[#b86b4b]" />
                       <span>Cơ cấu phương thức thanh toán</span>
                     </h3>
@@ -716,7 +746,7 @@ export function AdminAnalyticsRmaPanel({
               {/* Top Selling SKUs Table */}
               <div className="rounded-2xl border border-[#efe2d4] bg-white p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 text-xs font-bold text-[#3d2e24]">
+                  <h3 className="flex items-center gap-1.5 font-sans text-xs font-bold text-[#3d2e24]">
                     <Package className="h-4 w-4 text-[#b86b4b]" />
                     <span>Top SKU bán chạy nhất</span>
                   </h3>
@@ -821,11 +851,7 @@ export function AdminAnalyticsRmaPanel({
             </div>
 
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setRmaLoading(true);
-                setRmaAppliedSearch(rmaSearch.trim());
-              }}
+              onSubmit={handleRmaSearchSubmit}
               className="flex items-center gap-2"
             >
               <div className="relative">

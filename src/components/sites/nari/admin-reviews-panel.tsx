@@ -43,17 +43,36 @@ interface AdminQuestionRow {
   createdAt: string;
 }
 
+interface AdminFeedbackCounts {
+  totalReviews: number;
+  unansweredReviews: number;
+  totalQuestions: number;
+  unansweredQuestions: number;
+}
+
 interface AdminFeedbackResponse {
   ok?: boolean;
   error?: string;
   reviews?: AdminReviewRow[];
   questions?: AdminQuestionRow[];
-  counts?: {
-    totalReviews: number;
-    unansweredReviews: number;
-    totalQuestions: number;
-    unansweredQuestions: number;
-  };
+  counts?: AdminFeedbackCounts;
+}
+
+interface AdminModerationPatchResponse {
+  ok?: boolean;
+  error?: string;
+  kind?: "review" | "question";
+  review?: Partial<AdminReviewRow> & { id?: string };
+  question?: Partial<AdminQuestionRow> & { id?: string };
+}
+
+export interface AdminReviewsPanelProps {
+  embedded?: boolean;
+}
+
+function clampStarRating(rating: number): number {
+  if (!Number.isFinite(rating)) return 1;
+  return Math.min(5, Math.max(1, Math.round(rating)));
 }
 
 function formatDate(iso: string): string {
@@ -70,23 +89,33 @@ function formatDate(iso: string): string {
   }
 }
 
-export function AdminReviewsPanel() {
+export function AdminReviewsPanel({ embedded = false }: AdminReviewsPanelProps = {}) {
   const [subTab, setSubTab] = useState<"questions" | "reviews">("questions");
   const [unansweredOnly, setUnansweredOnly] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "hidden">("all");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reviews, setReviews] = useState<AdminReviewRow[]>([]);
   const [questions, setQuestions] = useState<AdminQuestionRow[]>([]);
+  const [counts, setCounts] = useState<AdminFeedbackCounts | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const loadFeedback = () => {
-    setLoading(true);
+    setRefreshing(true);
     setError("");
     setReloadNonce((n) => n + 1);
   };
@@ -96,7 +125,7 @@ export function AdminReviewsPanel() {
     const params = new URLSearchParams();
     params.set("status", statusFilter);
     if (unansweredOnly) params.set("unanswered", "true");
-    if (search.trim()) params.set("search", search.trim());
+    if (debouncedSearch) params.set("search", debouncedSearch);
 
     fetch(`/api/admin/reviews?${params.toString()}`, {
       cache: "no-store",
@@ -107,13 +136,17 @@ export function AdminReviewsPanel() {
         if (controller.signal.aborted) return;
         if (!res.ok || !data?.ok) {
           setError(data?.error || "Không thể tải danh sách đánh giá và hỏi đáp.");
-          setLoading(false);
+          setInitialLoading(false);
+          setRefreshing(false);
           return;
         }
         const nextReviews = Array.isArray(data.reviews) ? data.reviews : [];
         const nextQuestions = Array.isArray(data.questions) ? data.questions : [];
         setReviews(nextReviews);
         setQuestions(nextQuestions);
+        if (data.counts) {
+          setCounts(data.counts);
+        }
         setError("");
         setReplyDrafts((prev) => {
           const merged = { ...prev };
@@ -125,17 +158,19 @@ export function AdminReviewsPanel() {
           }
           return merged;
         });
-        setLoading(false);
+        setInitialLoading(false);
+        setRefreshing(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
           setError("Không thể kết nối máy chủ kiểm duyệt phản hồi.");
-          setLoading(false);
+          setInitialLoading(false);
+          setRefreshing(false);
         }
       });
 
     return () => controller.abort();
-  }, [statusFilter, unansweredOnly, search, reloadNonce]);
+  }, [statusFilter, unansweredOnly, debouncedSearch, reloadNonce]);
 
   async function submitModeration(input: {
     kind: "review" | "question";
@@ -152,17 +187,64 @@ export function AdminReviewsPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       });
-      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      const json = (await res.json().catch(() => null)) as AdminModerationPatchResponse | null;
       if (!res.ok || !json?.ok) {
         setError(json?.error || "Không thể cập nhật phản hồi.");
         return;
       }
+
+      const trimmedReply = input.reply.trim();
+      if (input.kind === "question") {
+        const patched = json.question;
+        const nextAnswer = typeof patched?.answer === "string" ? patched.answer : trimmedReply;
+        const nextStatus =
+          patched?.status === "published" || patched?.status === "hidden"
+            ? patched.status
+            : input.status;
+        setQuestions((prev) =>
+          prev.map((item) =>
+            item.id === input.id
+              ? {
+                  ...item,
+                  answer: nextAnswer,
+                  answeredBy:
+                    typeof patched?.answeredBy === "string" ? patched.answeredBy : item.answeredBy,
+                  answeredAt:
+                    patched?.answeredAt !== undefined ? patched.answeredAt : item.answeredAt,
+                  status: nextStatus ?? item.status,
+                }
+              : item,
+          ),
+        );
+        setReplyDrafts((prev) => ({ ...prev, [input.id]: nextAnswer }));
+      } else {
+        const patched = json.review;
+        const nextReply = typeof patched?.adminReply === "string" ? patched.adminReply : trimmedReply;
+        const nextStatus =
+          patched?.status === "published" || patched?.status === "hidden"
+            ? patched.status
+            : input.status;
+        setReviews((prev) =>
+          prev.map((item) =>
+            item.id === input.id
+              ? {
+                  ...item,
+                  adminReply: nextReply,
+                  status: nextStatus ?? item.status,
+                }
+              : item,
+          ),
+        );
+        setReplyDrafts((prev) => ({ ...prev, [input.id]: nextReply }));
+      }
+
       setNotice(
         input.kind === "question"
           ? "Đã lưu câu trả lời CSKH cho câu hỏi sản phẩm."
           : "Đã cập nhật phản hồi/trạng thái đánh giá.",
       );
-      loadFeedback();
+      // Quiet background sync to reconcile counts & filters without wiping the list
+      setReloadNonce((n) => n + 1);
     } catch {
       setError("Lỗi kết nối khi lưu phản hồi.");
     } finally {
@@ -170,25 +252,27 @@ export function AdminReviewsPanel() {
     }
   }
 
-  const unansweredQuestionsCount = questions.filter((q) => !q.answer.trim()).length;
-  const unansweredReviewsCount = reviews.filter((r) => !r.adminReply.trim()).length;
+  const totalQuestionsCount = counts?.totalQuestions ?? questions.length;
+  const unansweredQuestionsCount =
+    counts?.unansweredQuestions ?? questions.filter((q) => !q.answer.trim()).length;
+  const totalReviewsCount = counts?.totalReviews ?? reviews.length;
+  const unansweredReviewsCount =
+    counts?.unansweredReviews ?? reviews.filter((r) => !r.adminReply.trim()).length;
 
-  return (
-    <SectionCard
-      title="Kiểm duyệt Đánh giá & Hỏi đáp Sản phẩm"
-      description="Phản hồi câu hỏi khách hàng và quản lý hiển thị đánh giá Verified Purchase trên trang chi tiết sản phẩm."
-      actions={
-        <button
-          type="button"
-          onClick={() => void loadFeedback()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Làm mới
-        </button>
-      }
+  const refreshButton = (
+    <button
+      type="button"
+      onClick={() => loadFeedback()}
+      disabled={initialLoading || refreshing}
+      className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3] disabled:opacity-50"
     >
+      <RefreshCw className={`h-3.5 w-3.5 ${initialLoading || refreshing ? "animate-spin" : ""}`} />
+      Làm mới
+    </button>
+  );
+
+  const panelBody = (
+    <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5">
           <button
@@ -201,7 +285,7 @@ export function AdminReviewsPanel() {
             }`}
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            Hỏi đáp ({questions.length})
+            Hỏi đáp ({totalQuestionsCount})
             {unansweredQuestionsCount > 0 && (
               <span className="rounded-full bg-[#b86b4b] px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {unansweredQuestionsCount} chờ
@@ -218,7 +302,7 @@ export function AdminReviewsPanel() {
             }`}
           >
             <Star className="h-3.5 w-3.5" />
-            Đánh giá ({reviews.length})
+            Đánh giá ({totalReviewsCount})
             {unansweredReviewsCount > 0 && (
               <span className="rounded-full bg-[#b86b4b] px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {unansweredReviewsCount} mới
@@ -239,7 +323,11 @@ export function AdminReviewsPanel() {
           </div>
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as "all" | "published" | "hidden")}
+            onChange={(e) => {
+              setRefreshing(true);
+              setStatusFilter(e.target.value as "all" | "published" | "hidden");
+            }}
+            aria-label="Lọc trạng thái hiển thị"
             className="rounded-xl border border-[#e6d5c5] bg-white px-2.5 py-1.5 text-xs text-[#3d2e24]"
           >
             <option value="all">Mọi trạng thái</option>
@@ -250,11 +338,15 @@ export function AdminReviewsPanel() {
             <input
               type="checkbox"
               checked={unansweredOnly}
-              onChange={(e) => setUnansweredOnly(e.target.checked)}
+              onChange={(e) => {
+                setRefreshing(true);
+                setUnansweredOnly(e.target.checked);
+              }}
               className="accent-[#b86b4b]"
             />
             Chưa phản hồi
           </label>
+          {embedded && refreshButton}
         </div>
       </div>
 
@@ -270,7 +362,7 @@ export function AdminReviewsPanel() {
         </div>
       )}
 
-      {loading ? (
+      {initialLoading ? (
         <div className="flex items-center justify-center gap-2 py-10 text-xs text-[#6e5a4f]">
           <Loader2 className="h-4 w-4 animate-spin text-[#b86b4b]" />
           <span>Đang tải dữ liệu đánh giá &amp; hỏi đáp...</span>
@@ -383,6 +475,7 @@ export function AdminReviewsPanel() {
           {reviews.map((item) => {
             const draft = replyDrafts[item.id] ?? item.adminReply;
             const isBusy = savingId === item.id;
+            const clampedRating = clampStarRating(item.rating);
             return (
               <div
                 key={item.id}
@@ -391,7 +484,22 @@ export function AdminReviewsPanel() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <strong className="text-[#3d2e24]">{item.authorName}</strong>
-                    <span className="font-bold text-amber-600">{"★".repeat(item.rating)} ({item.rating}/5)</span>
+                    <span
+                      className="inline-flex items-center gap-0.5 font-semibold text-amber-700"
+                      aria-label={`${clampedRating} trên 5 sao`}
+                    >
+                      {Array.from({ length: 5 }, (_, idx) => (
+                        <Star
+                          key={idx}
+                          className={
+                            idx < clampedRating
+                              ? "h-3.5 w-3.5 fill-amber-500 text-amber-500"
+                              : "h-3.5 w-3.5 text-[#d8b89c]"
+                          }
+                        />
+                      ))}
+                      <span className="ml-1 text-[11px]">({clampedRating}/5)</span>
+                    </span>
                     <span className="text-[#7c685c]">· {formatDate(item.createdAt)}</span>
                     <Link
                       href={`/san-pham/${item.productSlug}`}
@@ -467,6 +575,20 @@ export function AdminReviewsPanel() {
           })}
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return <div>{panelBody}</div>;
+  }
+
+  return (
+    <SectionCard
+      title="Kiểm duyệt Đánh giá & Hỏi đáp Sản phẩm"
+      description="Phản hồi câu hỏi khách hàng và quản lý hiển thị đánh giá Verified Purchase trên trang chi tiết sản phẩm."
+      actions={refreshButton}
+    >
+      {panelBody}
     </SectionCard>
   );
 }

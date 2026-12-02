@@ -10,7 +10,6 @@ const AdminErpView = dynamic(
       (mod) => mod.AdminErpView,
     ),
   {
-    ssr: false,
     loading: () => <AdminErpSkeleton />,
   },
 );
@@ -18,9 +17,17 @@ const AdminErpView = dynamic(
 export function AdminErpLoader({
   initialSession,
   permissions,
+  initialTab,
 }: {
   initialSession?: AuthSessionUser;
   permissions?: string[];
+  initialTab?: string;
 }) {
-  return <AdminErpView initialSession={initialSession} permissions={permissions} />;
+  return (
+    <AdminErpView
+      initialSession={initialSession}
+      permissions={permissions}
+      initialTab={initialTab}
+    />
+  );
 }

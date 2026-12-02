@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -67,6 +67,7 @@ import { printPackingSlip } from "@/components/sites/nari/staff-workspace-consol
 import { AdminVouchersPanel } from "@/components/sites/nari/admin-vouchers-panel";
 import { AdminAnalyticsRmaPanel } from "@/components/sites/nari/admin-analytics-rma-panel";
 import { AdminReviewsPanel } from "@/components/sites/nari/admin-reviews-panel";
+import { AdminTableSkeleton, SkeletonBlock } from "@/components/sites/nari/ui-skeletons";
 import { cn } from "@/lib/utils";
 
 type ErpTab =
@@ -80,10 +81,36 @@ type ErpTab =
   | "reviews"
   | "mcp_seo";
 
-function parseInitialTab(): ErpTab {
-  if (typeof window === "undefined") return "dashboard";
-  const param = new URLSearchParams(window.location.search).get("tab");
-  switch (param) {
+type KeepAliveSubTab = "vouchers" | "analytics_rma" | "reviews";
+
+const ADMIN_ERP_CACHE_TTL_MS = 45_000;
+
+interface AdminErpCacheEntry {
+  users: UserRecord[];
+  orders: ErpOrderRecord[];
+  inventory: InventoryRecord[];
+  inventoryLogs: InventoryAuditLog[];
+  staffList: StaffRecord[];
+  branches: ErpBranchSummary[];
+  kpis: ErpDashboardKpis | null;
+  fetchedAt: number;
+}
+
+const adminErpCache = new Map<string, AdminErpCacheEntry>();
+
+function getFreshAdminErpCache(userId?: string | null): AdminErpCacheEntry | null {
+  if (!userId) return null;
+  const entry = adminErpCache.get(userId);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > ADMIN_ERP_CACHE_TTL_MS) {
+    adminErpCache.delete(userId);
+    return null;
+  }
+  return entry;
+}
+
+function resolveErpTab(param?: string | null): ErpTab {
+  switch (param?.trim().toLowerCase()) {
     case "orders":
       return "orders";
     case "inventory":
@@ -108,6 +135,29 @@ function parseInitialTab(): ErpTab {
     default:
       return "dashboard";
   }
+}
+
+function resolveInitialTab(initialTab?: string): ErpTab {
+  if (initialTab !== undefined) {
+    return resolveErpTab(initialTab);
+  }
+  if (typeof window === "undefined") return "dashboard";
+  return resolveErpTab(new URLSearchParams(window.location.search).get("tab"));
+}
+
+async function fetchErpJson<T extends { success?: boolean; error?: string }>(
+  url: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const res = await fetch(url, { cache: "no-store", signal });
+  const data = (await res.json().catch(() => null)) as T | null;
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  if (!data || data.success === false) {
+    throw new Error(data?.error || "Phản hồi dữ liệu không hợp lệ");
+  }
+  return data;
 }
 
 const formatVND = (value: number) =>
@@ -222,14 +272,28 @@ function getOrderStatusLabel(status: string | null | undefined): string {
 export function AdminErpView({
   initialSession = null,
   permissions = [],
+  initialTab,
 }: {
   initialSession?: AuthSessionUser | null;
   permissions?: string[];
+  initialTab?: string;
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<ErpTab>(parseInitialTab);
+  const [activeTab, setActiveTab] = useState<ErpTab>(() => resolveInitialTab(initialTab));
+  const [mountedSubTabs, setMountedSubTabs] = useState<Partial<Record<KeepAliveSubTab, boolean>>>(
+    () => {
+      const initial = resolveInitialTab(initialTab);
+      if (initial === "vouchers" || initial === "analytics_rma" || initial === "reviews") {
+        return { [initial]: true };
+      }
+      return {};
+    },
+  );
 
   const [authSession, setAuthSession] = useState<AuthSessionUser | null>(initialSession ?? null);
+  const [initialCache] = useState<AdminErpCacheEntry | null>(() =>
+    getFreshAdminErpCache(initialSession?.id),
+  );
 
   const effectivePermissions = useMemo(() => {
     if (permissions.length > 0) return permissions;
@@ -251,6 +315,7 @@ export function AdminErpView({
   const canManageBranches = hasPerm("branches:manage");
   const canReadOrders = hasPerm("orders:read");
   const canWriteOrders = hasPerm("orders:write");
+  const canCancelPendingOrders = hasPerm("orders:cancel_pending") || canWriteOrders;
   const canPackOrders = hasPerm("orders:pack");
   const canConfirmPayment = hasPerm("orders:payment") || canWriteOrders;
   const canNoteOrders = hasPerm("orders:support") || canWriteOrders || canPackOrders;
@@ -301,16 +366,21 @@ export function AdminErpView({
 
   const effectiveTab: ErpTab = isTabAllowed(activeTab) ? activeTab : "dashboard";
 
-  // State
-  const [kpis, setKpis] = useState<ErpDashboardKpis | null>(null);
-  const [users, setUsers] = useState<UserRecord[]>([]);
-  const [staffList, setStaffList] = useState<StaffRecord[]>([]);
-  const [orders, setOrders] = useState<ErpOrderRecord[]>([]);
-  const [inventory, setInventory] = useState<InventoryRecord[]>([]);
-  const [branches, setBranches] = useState<ErpBranchSummary[]>([]);
-  const [auditLogs, setAuditLogs] = useState<InventoryAuditLog[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  // State (hydrated synchronously from 45s module cache when returning to /quan-tri)
+  const [kpis, setKpis] = useState<ErpDashboardKpis | null>(() => initialCache?.kpis ?? null);
+  const [users, setUsers] = useState<UserRecord[]>(() => initialCache?.users ?? []);
+  const [staffList, setStaffList] = useState<StaffRecord[]>(() => initialCache?.staffList ?? []);
+  const [orders, setOrders] = useState<ErpOrderRecord[]>(() => initialCache?.orders ?? []);
+  const [inventory, setInventory] = useState<InventoryRecord[]>(() => initialCache?.inventory ?? []);
+  const [branches, setBranches] = useState<ErpBranchSummary[]>(() => initialCache?.branches ?? []);
+  const [auditLogs, setAuditLogs] = useState<InventoryAuditLog[]>(
+    () => initialCache?.inventoryLogs ?? [],
+  );
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(() => Boolean(initialCache));
+  const [isLoading, setIsLoading] = useState<boolean>(() => !initialCache);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const busyActionRef = useRef<Set<string>>(new Set());
+  const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
 
   // Filters
   const [userSearch, setUserSearch] = useState("");
@@ -325,9 +395,13 @@ export function AdminErpView({
   // Modals: Users / Inventory Adjust / Order Detail
   const [isNewUserModalOpen, setIsNewUserModalOpen] = useState(false);
   const [selectedInventoryItem, setSelectedInventoryItem] = useState<InventoryRecord | null>(null);
-  const [stockAdjustDelta, setStockAdjustDelta] = useState<number>(10);
+  const [stockAdjustDelta, setStockAdjustDelta] = useState<string>("10");
   const [stockAdjustReason, setStockAdjustReason] = useState<string>("");
-  const [stockAdjustBranch, setStockAdjustBranch] = useState<string>("");
+  const [stockAdjustBranch, setStockAdjustBranch] = useState<string>(() => {
+    const firstActive =
+      initialCache?.branches.find((b) => b.isActive !== false) ?? initialCache?.branches[0];
+    return firstActive?.id ?? "";
+  });
   const [selectedOrder, setSelectedOrder] = useState<ErpOrderRecord | null>(null);
 
   // Modals & drafts: Wave P1.5 Back-Office
@@ -380,20 +454,62 @@ export function AdminErpView({
     [branches],
   );
 
+  const isActionBusy = useCallback((key: string) => Boolean(busyActions[key]), [busyActions]);
+
+  const runGuardedAction = useCallback(async (key: string, task: () => Promise<void>) => {
+    if (busyActionRef.current.has(key)) return;
+    busyActionRef.current.add(key);
+    setBusyActions((prev) => ({ ...prev, [key]: true }));
+    try {
+      await task();
+    } finally {
+      busyActionRef.current.delete(key);
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  }, []);
+
+  const markSubTabMounted = useCallback((tab: ErpTab) => {
+    if (tab === "vouchers" || tab === "analytics_rma" || tab === "reviews") {
+      setMountedSubTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+    }
+  }, []);
+
   const selectTab = useCallback(
     (nextTab: ErpTab) => {
       if (!isTabAllowed(nextTab)) return;
+      markSubTabMounted(nextTab);
       setActiveTab(nextTab);
       if (typeof window !== "undefined") {
         const nextUrl =
           nextTab === "dashboard"
             ? "/quan-tri"
             : `/quan-tri?tab=${nextTab === "mcp_seo" ? "mcp" : nextTab}`;
-        window.history.replaceState(null, "", nextUrl);
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        if (currentUrl !== nextUrl) {
+          window.history.pushState({ tab: nextTab }, "", nextUrl);
+        }
       }
     },
-    [isTabAllowed],
+    [isTabAllowed, markSubTabMounted],
   );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const parsed = resolveErpTab(new URLSearchParams(window.location.search).get("tab"));
+      const allowedNext: ErpTab = isTabAllowed(parsed) ? parsed : "dashboard";
+      markSubTabMounted(allowedNext);
+      setActiveTab(allowedNext);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [isTabAllowed, markSubTabMounted]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -403,6 +519,7 @@ export function AdminErpView({
   }, []);
 
   const handleLogoutAdmin = async () => {
+    adminErpCache.clear();
     try {
       await logoutProviderSession();
     } catch {
@@ -414,143 +531,253 @@ export function AdminErpView({
     router.refresh();
   };
 
-  const refreshAllData = useCallback(async () => {
-    if (!authSession) {
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    try {
-      const [usersRes, staffRes, ordersRes, invRes, branchesRes] = await Promise.all([
-        canReadUsers ? fetch("/api/admin/users").then((r) => r.json()) : Promise.resolve(null),
-        canReadStaff ? fetch("/api/admin/staff").then((r) => r.json()) : Promise.resolve(null),
-        canReadOrders ? fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()) : Promise.resolve(null),
-        canReadInventory ? fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()) : Promise.resolve(null),
-        canReadBranches ? fetch("/api/admin/branches").then((r) => r.json()) : Promise.resolve(null),
-      ]);
+  const loadAllData = useCallback(
+    async (options?: { signal?: AbortSignal }) => {
+      if (!authSession) {
+        setHasLoadedOnce(true);
+        setIsLoading(false);
+        return;
+      }
 
-      if (usersRes?.success) setUsers(usersRes.users);
-      if (staffRes?.success) setStaffList(staffRes.staff);
-      if (ordersRes?.success) {
-        setOrders(ordersRes.orders);
-        if (ordersRes.kpis) setKpis(ordersRes.kpis);
+      setIsLoading(true);
+      const signal = options?.signal;
+
+      const [usersResult, staffResult, ordersResult, invResult, branchesResult] =
+        await Promise.allSettled([
+          canReadUsers
+            ? fetchErpJson<{ success: boolean; users?: UserRecord[] }>("/api/admin/users", signal)
+            : Promise.resolve(null),
+          canReadStaff
+            ? fetchErpJson<{ success: boolean; staff?: StaffRecord[] }>("/api/admin/staff", signal)
+            : Promise.resolve(null),
+          canReadOrders
+            ? fetchErpJson<{
+                success: boolean;
+                orders?: ErpOrderRecord[];
+                kpis?: ErpDashboardKpis;
+              }>("/api/admin/orders?includeKpis=true", signal)
+            : Promise.resolve(null),
+          canReadInventory
+            ? fetchErpJson<{
+                success: boolean;
+                inventory?: InventoryRecord[];
+                auditLogs?: InventoryAuditLog[];
+                branches?: ErpBranchSummary[];
+              }>("/api/admin/inventory?includeLogs=true", signal)
+            : Promise.resolve(null),
+          canReadBranches
+            ? fetchErpJson<{ success: boolean; branches?: ErpBranchSummary[] }>(
+                "/api/admin/branches",
+                signal,
+              )
+            : Promise.resolve(null),
+        ]);
+
+      if (signal?.aborted) return;
+
+      const failedDatasets: string[] = [];
+      let enabledCount = 0;
+      let succeededCount = 0;
+
+      let nextUsers: UserRecord[] | undefined;
+      if (canReadUsers) {
+        enabledCount += 1;
+        if (usersResult.status === "fulfilled" && Array.isArray(usersResult.value?.users)) {
+          nextUsers = usersResult.value.users;
+          setUsers(nextUsers);
+          succeededCount += 1;
+        } else {
+          failedDatasets.push("Khách hàng CRM");
+        }
       }
-      if (invRes?.success) {
-        setInventory(invRes.inventory);
-        if (invRes.auditLogs) setAuditLogs(invRes.auditLogs);
+
+      let nextStaff: StaffRecord[] | undefined;
+      if (canReadStaff) {
+        enabledCount += 1;
+        if (staffResult.status === "fulfilled" && Array.isArray(staffResult.value?.staff)) {
+          nextStaff = staffResult.value.staff;
+          setStaffList(nextStaff);
+          succeededCount += 1;
+        } else {
+          failedDatasets.push("Nhân sự");
+        }
       }
-      const resolvedBranches: ErpBranchSummary[] | null =
-        branchesRes?.success && Array.isArray(branchesRes.branches)
-          ? branchesRes.branches
-          : invRes?.success && Array.isArray(invRes.branches)
-            ? invRes.branches
-            : null;
-      if (resolvedBranches) {
-        setBranches(resolvedBranches);
-        const firstActive = resolvedBranches.find((b) => b.isActive !== false) ?? resolvedBranches[0];
+
+      let nextOrders: ErpOrderRecord[] | undefined;
+      let nextKpis: ErpDashboardKpis | null | undefined;
+      if (canReadOrders) {
+        enabledCount += 1;
+        if (ordersResult.status === "fulfilled" && Array.isArray(ordersResult.value?.orders)) {
+          nextOrders = ordersResult.value.orders;
+          setOrders(nextOrders);
+          if (ordersResult.value.kpis) {
+            nextKpis = ordersResult.value.kpis;
+            setKpis(nextKpis);
+          }
+          succeededCount += 1;
+        } else {
+          failedDatasets.push("Đơn hàng & KPI");
+        }
+      }
+
+      let nextInventory: InventoryRecord[] | undefined;
+      let nextAuditLogs: InventoryAuditLog[] | undefined;
+      let invBranches: ErpBranchSummary[] | undefined;
+      if (canReadInventory) {
+        enabledCount += 1;
+        if (invResult.status === "fulfilled" && Array.isArray(invResult.value?.inventory)) {
+          nextInventory = invResult.value.inventory;
+          setInventory(nextInventory);
+          if (Array.isArray(invResult.value.auditLogs)) {
+            nextAuditLogs = invResult.value.auditLogs;
+            setAuditLogs(nextAuditLogs);
+          }
+          if (Array.isArray(invResult.value.branches)) {
+            invBranches = invResult.value.branches;
+          }
+          succeededCount += 1;
+        } else {
+          failedDatasets.push("Tồn kho");
+        }
+      }
+
+      let nextBranches: ErpBranchSummary[] | undefined;
+      if (canReadBranches) {
+        enabledCount += 1;
+        if (
+          branchesResult.status === "fulfilled" &&
+          Array.isArray(branchesResult.value?.branches)
+        ) {
+          nextBranches = branchesResult.value.branches;
+          succeededCount += 1;
+        } else if (invBranches) {
+          nextBranches = invBranches;
+        } else {
+          failedDatasets.push("Chi nhánh");
+        }
+      } else if (invBranches) {
+        nextBranches = invBranches;
+      }
+
+      if (nextBranches) {
+        setBranches(nextBranches);
+        const firstActive =
+          nextBranches.find((b) => b.isActive !== false) ?? nextBranches[0];
         if (firstActive) {
           setStockAdjustBranch((prev) => prev || firstActive.id);
         }
       }
-    } catch {
-      // Graceful handling on network error
-    } finally {
+
+      if (succeededCount > 0 || enabledCount === 0) {
+        const prevCache = adminErpCache.get(authSession.id);
+        adminErpCache.set(authSession.id, {
+          users: nextUsers ?? prevCache?.users ?? [],
+          orders: nextOrders ?? prevCache?.orders ?? [],
+          inventory: nextInventory ?? prevCache?.inventory ?? [],
+          inventoryLogs: nextAuditLogs ?? prevCache?.inventoryLogs ?? [],
+          staffList: nextStaff ?? prevCache?.staffList ?? [],
+          branches: nextBranches ?? prevCache?.branches ?? [],
+          kpis: nextKpis !== undefined ? nextKpis : (prevCache?.kpis ?? null),
+          fetchedAt: Date.now(),
+        });
+      }
+
+      if (failedDatasets.length > 0) {
+        showToast(
+          `Không thể tải dữ liệu: ${failedDatasets.join(", ")}. Các phân hệ khác vẫn hiển thị bình thường.`,
+        );
+      }
+
+      setHasLoadedOnce(true);
       setIsLoading(false);
-    }
-  }, [authSession, canReadBranches, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
+    },
+    [
+      authSession,
+      canReadBranches,
+      canReadInventory,
+      canReadOrders,
+      canReadStaff,
+      canReadUsers,
+      showToast,
+    ],
+  );
+
+  const refreshAllData = useCallback(() => loadAllData(), [loadAllData]);
 
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      await Promise.resolve();
-      if (cancelled) return;
-      if (!authSession) {
-        setIsLoading(false);
-        return;
+    const controller = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadAllData({ signal: controller.signal });
       }
-      try {
-        const [usersRes, staffRes, ordersRes, invRes, branchesRes] = await Promise.all([
-          canReadUsers ? fetch("/api/admin/users").then((r) => r.json()) : Promise.resolve(null),
-          canReadStaff ? fetch("/api/admin/staff").then((r) => r.json()) : Promise.resolve(null),
-          canReadOrders ? fetch("/api/admin/orders?includeKpis=true").then((r) => r.json()) : Promise.resolve(null),
-          canReadInventory ? fetch("/api/admin/inventory?includeLogs=true").then((r) => r.json()) : Promise.resolve(null),
-          canReadBranches ? fetch("/api/admin/branches").then((r) => r.json()) : Promise.resolve(null),
-        ]);
-        if (cancelled) return;
-        if (usersRes?.success) setUsers(usersRes.users);
-        if (staffRes?.success) setStaffList(staffRes.staff);
-        if (ordersRes?.success) {
-          setOrders(ordersRes.orders);
-          if (ordersRes.kpis) setKpis(ordersRes.kpis);
-        }
-        if (invRes?.success) {
-          setInventory(invRes.inventory);
-          if (invRes.auditLogs) setAuditLogs(invRes.auditLogs);
-        }
-        const resolvedBranches: ErpBranchSummary[] | null =
-          branchesRes?.success && Array.isArray(branchesRes.branches)
-            ? branchesRes.branches
-            : invRes?.success && Array.isArray(invRes.branches)
-              ? invRes.branches
-              : null;
-        if (resolvedBranches) {
-          setBranches(resolvedBranches);
-          const firstActive = resolvedBranches.find((b) => b.isActive !== false) ?? resolvedBranches[0];
-          if (firstActive) {
-            setStockAdjustBranch((prev) => prev || firstActive.id);
-          }
-        }
-      } catch {
-        // Graceful handling on network error
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    })();
+    });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [authSession, canReadBranches, canReadInventory, canReadOrders, canReadStaff, canReadUsers]);
+  }, [loadAllData]);
+
+  useEffect(() => {
+    if (!hasLoadedOnce || !authSession?.id) return;
+    const existing = adminErpCache.get(authSession.id);
+    if (!existing) return;
+    adminErpCache.set(authSession.id, {
+      users,
+      orders,
+      inventory,
+      inventoryLogs: auditLogs,
+      staffList,
+      branches,
+      kpis,
+      fetchedAt: existing.fetchedAt,
+    });
+  }, [hasLoadedOnce, authSession?.id, users, orders, inventory, auditLogs, staffList, branches, kpis]);
 
   // User Actions
   const handleUpdateUserPoints = async (userId: string, delta: number) => {
-    try {
-      const res = await fetch("/api/admin/users", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: userId, patch: { loyaltyPointsDelta: delta } }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setUsers((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
-        showToast(`Đã cộng +${delta} điểm cho khách hàng ${data.user.fullName}`);
-      } else {
-        showToast(data.error || "Không thể cập nhật điểm thưởng");
+    await runGuardedAction(`user-points:${userId}`, async () => {
+      try {
+        const res = await fetch("/api/admin/users", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: userId, patch: { loyaltyPointsDelta: delta } }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          setUsers((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
+          showToast(`Đã cộng +${delta} điểm cho khách hàng ${data.user.fullName}`);
+        } else {
+          showToast(data.error || "Không thể cập nhật điểm thưởng");
+        }
+      } catch {
+        showToast("Lỗi kết nối khi cập nhật điểm");
       }
-    } catch {
-      showToast("Lỗi kết nối khi cập nhật điểm");
-    }
+    });
   };
 
   const handleChangeUserTier = async (userId: string, newTier: UserTier) => {
-    try {
-      const res = await fetch("/api/admin/users", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: userId, patch: { tier: newTier } }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setUsers((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
-        showToast(`Đã thăng hạng thẻ khách hàng sang: ${newTier}`);
-      } else {
-        showToast(data.error || "Không thể cập nhật hạng thẻ");
+    await runGuardedAction(`user-tier:${userId}`, async () => {
+      try {
+        const res = await fetch("/api/admin/users", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: userId, patch: { tier: newTier } }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          setUsers((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
+          showToast(`Đã thăng hạng thẻ khách hàng sang: ${newTier}`);
+        } else {
+          showToast(data.error || "Không thể cập nhật hạng thẻ");
+        }
+      } catch {
+        showToast("Lỗi khi cập nhật hạng thẻ");
       }
-    } catch {
-      showToast("Lỗi khi cập nhật hạng thẻ");
-    }
+    });
   };
 
   const handleToggleUserLock = async (user: UserRecord) => {
+    const actionKey = `user-lock:${user.id}`;
+    if (busyActionRef.current.has(actionKey)) return;
     const nextStatus = user.status === "locked" ? "active" : "locked";
     const confirmText =
       nextStatus === "locked"
@@ -558,27 +785,29 @@ export function AdminErpView({
         : `Xác nhận mở khóa tài khoản khách hàng "${user.fullName}"?`;
     if (!window.confirm(confirmText)) return;
 
-    try {
-      const res = await fetch("/api/admin/users", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: user.id, patch: { status: nextStatus } }),
-      });
-      const data = await res.json();
-      if (data.success && data.user) {
-        setUsers((prev) => prev.map((u) => (u.id === user.id ? data.user : u)));
-        showToast(
-          data.message ||
-            (nextStatus === "locked"
-              ? `Đã khóa tài khoản ${user.fullName}`
-              : `Đã mở khóa tài khoản ${user.fullName}`),
-        );
-      } else {
-        showToast(data.error || "Không thể cập nhật trạng thái tài khoản khách hàng");
+    await runGuardedAction(actionKey, async () => {
+      try {
+        const res = await fetch("/api/admin/users", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: user.id, patch: { status: nextStatus } }),
+        });
+        const data = await res.json();
+        if (data.success && data.user) {
+          setUsers((prev) => prev.map((u) => (u.id === user.id ? data.user : u)));
+          showToast(
+            data.message ||
+              (nextStatus === "locked"
+                ? `Đã khóa tài khoản ${user.fullName}`
+                : `Đã mở khóa tài khoản ${user.fullName}`),
+          );
+        } else {
+          showToast(data.error || "Không thể cập nhật trạng thái tài khoản khách hàng");
+        }
+      } catch {
+        showToast("Lỗi kết nối khi khóa/mở khóa khách hàng");
       }
-    } catch {
-      showToast("Lỗi kết nối khi khóa/mở khóa khách hàng");
-    }
+    });
   };
 
   // Staff & Branch Actions
@@ -592,6 +821,8 @@ export function AdminErpView({
   };
 
   const handleToggleStaffStatus = async (staff: StaffRecord) => {
+    const actionKey = `staff-toggle:${staff.id}`;
+    if (busyActionRef.current.has(actionKey)) return;
     if (staff.id === authSession?.id) {
       showToast("Không thể tự khóa tài khoản Quản trị viên của chính mình.");
       return;
@@ -603,31 +834,33 @@ export function AdminErpView({
         : `Xác nhận kích hoạt lại tài khoản nhân sự "${staff.fullName}"?`;
     if (!window.confirm(confirmText)) return;
 
-    try {
-      const res = await fetch("/api/admin/staff", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: staff.id, status: nextStatus }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        if (data.staff) {
-          setStaffList((prev) => prev.map((s) => (s.id === staff.id ? data.staff : s)));
+    await runGuardedAction(actionKey, async () => {
+      try {
+        const res = await fetch("/api/admin/staff", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: staff.id, status: nextStatus }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          if (data.staff) {
+            setStaffList((prev) => prev.map((s) => (s.id === staff.id ? data.staff : s)));
+          } else {
+            await loadAllData();
+          }
+          showToast(
+            data.message ||
+              (nextStatus === "inactive"
+                ? `Đã khóa nhân sự ${staff.fullName}`
+                : `Đã kích hoạt lại nhân sự ${staff.fullName}`),
+          );
         } else {
-          await refreshAllData();
+          showToast(data.error || "Không thể cập nhật trạng thái nhân sự");
         }
-        showToast(
-          data.message ||
-            (nextStatus === "inactive"
-              ? `Đã khóa nhân sự ${staff.fullName}`
-              : `Đã kích hoạt lại nhân sự ${staff.fullName}`),
-        );
-      } else {
-        showToast(data.error || "Không thể cập nhật trạng thái nhân sự");
+      } catch {
+        showToast("Lỗi kết nối khi cập nhật trạng thái nhân sự");
       }
-    } catch {
-      showToast("Lỗi kết nối khi cập nhật trạng thái nhân sự");
-    }
+    });
   };
 
   const handleUpdateStaffSubmit = async (e: React.FormEvent) => {
@@ -652,7 +885,7 @@ export function AdminErpView({
         if (data.staff) {
           setStaffList((prev) => prev.map((s) => (s.id === editingStaff.id ? data.staff : s)));
         } else {
-          await refreshAllData();
+          await loadAllData();
         }
         showToast(data.message || `Đã cập nhật nhân sự ${editStaffFullName}`);
         setEditingStaff(null);
@@ -670,22 +903,24 @@ export function AdminErpView({
     branch: ErpBranchSummary,
     patch: { supportsNowfree2h?: boolean; isActive?: boolean },
   ) => {
-    try {
-      const res = await fetch("/api/admin/branches", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: branch.id, ...patch }),
-      });
-      const data = await res.json();
-      if (data.success && data.branch) {
-        setBranches((prev) => prev.map((b) => (b.id === branch.id ? data.branch : b)));
-        showToast(data.message || `Đã cập nhật chi nhánh ${branch.name}`);
-      } else {
-        showToast(data.error || "Không thể cập nhật chi nhánh");
+    await runGuardedAction(`branch-toggle:${branch.id}`, async () => {
+      try {
+        const res = await fetch("/api/admin/branches", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: branch.id, ...patch }),
+        });
+        const data = await res.json();
+        if (data.success && data.branch) {
+          setBranches((prev) => prev.map((b) => (b.id === branch.id ? data.branch : b)));
+          showToast(data.message || `Đã cập nhật chi nhánh ${branch.name}`);
+        } else {
+          showToast(data.error || "Không thể cập nhật chi nhánh");
+        }
+      } catch {
+        showToast("Lỗi kết nối khi cập nhật chi nhánh");
       }
-    } catch {
-      showToast("Lỗi kết nối khi cập nhật chi nhánh");
-    }
+    });
   };
 
   // Order Actions
@@ -821,6 +1056,8 @@ export function AdminErpView({
   };
 
   const handleAdvanceOrderStatus = async (orderId: string, nextStatus: ErpOrderStatus) => {
+    const actionKey = `order-status:${orderId}`;
+    if (busyActionRef.current.has(actionKey)) return;
     const currentOrder = orders.find((o) => o.id === orderId) || selectedOrder;
     if (nextStatus === "cancelled") {
       if (
@@ -839,35 +1076,37 @@ export function AdminErpView({
         return;
       }
     }
-    try {
-      const res = await fetch("/api/admin/orders", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId,
-          status: nextStatus,
-          expectedVersion: currentOrder?.version,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setOrders((prev) => prev.map((o) => (o.id === orderId ? data.order : o)));
-        if (selectedOrder?.id === orderId) {
-          setSelectedOrder(data.order);
+    await runGuardedAction(actionKey, async () => {
+      try {
+        const res = await fetch("/api/admin/orders", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderId,
+            status: nextStatus,
+            expectedVersion: currentOrder?.version,
+          }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          setOrders((prev) => prev.map((o) => (o.id === orderId ? data.order : o)));
+          if (selectedOrder?.id === orderId) {
+            setSelectedOrder(data.order);
+          }
+          showToast(`Đơn hàng ${data.order.orderCode} đã cập nhật: ${data.order.statusLabel}`);
+          fetch("/api/admin/orders?includeKpis=true", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((r) => {
+              if (r?.kpis) setKpis(r.kpis);
+            })
+            .catch(() => {});
+        } else {
+          showToast(data.error || "Không thể cập nhật trạng thái đơn hàng");
         }
-        showToast(`Đơn hàng ${data.order.orderCode} đã cập nhật: ${data.order.statusLabel}`);
-        fetch("/api/admin/orders?includeKpis=true")
-          .then((r) => r.json())
-          .then((r) => {
-            if (r.kpis) setKpis(r.kpis);
-          })
-          .catch(() => {});
-      } else {
-        showToast(data.error || "Không thể cập nhật trạng thái đơn hàng");
+      } catch {
+        showToast("Lỗi khi cập nhật trạng thái đơn hàng");
       }
-    } catch {
-      showToast("Lỗi khi cập nhật trạng thái đơn hàng");
-    }
+    });
   };
 
   // Inventory Adjustment, Transfer & Reorder Point
@@ -980,48 +1219,81 @@ export function AdminErpView({
     }
   };
 
+  const openStockAdjustModal = (item: InventoryRecord, delta: string, reason: string) => {
+    setSelectedInventoryItem(item);
+    setStockAdjustDelta(delta);
+    setStockAdjustReason(reason);
+    if (inventoryBranchFilter !== "all") {
+      setStockAdjustBranch(inventoryBranchFilter);
+    } else {
+      setStockAdjustBranch(
+        (prev) =>
+          prev ||
+          authSession?.branchId ||
+          activeBranches[0]?.id ||
+          item.branchStock[0]?.branchId ||
+          "",
+      );
+    }
+  };
+
   const handleExecuteStockAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInventoryItem) return;
+    const trimmedDelta = stockAdjustDelta.trim();
+    if (!/^[+-]?\d+$/.test(trimmedDelta)) {
+      showToast("Vui lòng nhập số lượng nguyên hợp lệ khác 0 (ví dụ: 10 hoặc -5).");
+      return;
+    }
+    const parsedDelta = Number.parseInt(trimmedDelta, 10);
+    if (!Number.isSafeInteger(parsedDelta) || parsedDelta === 0) {
+      showToast("Số lượng điều chỉnh phải là số nguyên khác 0.");
+      return;
+    }
     const targetBranch =
-      stockAdjustBranch || activeBranches[0]?.id || selectedInventoryItem.branchStock[0]?.branchId || "";
+      stockAdjustBranch ||
+      activeBranches[0]?.id ||
+      selectedInventoryItem.branchStock[0]?.branchId ||
+      "";
     if (!targetBranch) {
       showToast("Chưa có chi nhánh hoạt động để điều chỉnh tồn kho.");
       return;
     }
 
-    try {
-      const res = await fetch("/api/admin/inventory", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sku: selectedInventoryItem.sku,
-          delta: stockAdjustDelta,
-          reason:
-            stockAdjustReason ||
-            (stockAdjustDelta > 0 ? "Nhập kho bổ sung" : "Xuất kho điều chuyển"),
-          branchId: targetBranch,
-        }),
-      });
+    await runGuardedAction("stock-adjust", async () => {
+      try {
+        const res = await fetch("/api/admin/inventory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sku: selectedInventoryItem.sku,
+            delta: parsedDelta,
+            reason:
+              stockAdjustReason.trim() ||
+              (parsedDelta > 0 ? "Nhập kho bổ sung" : "Xuất kho điều chuyển"),
+            branchId: targetBranch,
+          }),
+        });
 
-      const data = await res.json();
-      if (data.success) {
-        setInventory((prev) =>
-          prev.map((item) => (item.sku === selectedInventoryItem.sku ? data.updatedItem : item)),
-        );
-        setAuditLogs((prev) => [data.auditLog, ...prev]);
-        showToast(
-          `Đã ${stockAdjustDelta > 0 ? "nhập" : "xuất"} ${Math.abs(stockAdjustDelta)} sản phẩm cho SKU ${selectedInventoryItem.sku}`,
-        );
-        setSelectedInventoryItem(null);
-        setStockAdjustReason("");
-        setStockAdjustDelta(10);
-      } else {
-        showToast(data.error || "Không thể điều chỉnh tồn kho");
+        const data = await res.json();
+        if (data.success) {
+          setInventory((prev) =>
+            prev.map((item) => (item.sku === selectedInventoryItem.sku ? data.updatedItem : item)),
+          );
+          setAuditLogs((prev) => [data.auditLog, ...prev]);
+          showToast(
+            `Đã ${parsedDelta > 0 ? "nhập" : "xuất"} ${Math.abs(parsedDelta)} sản phẩm cho SKU ${selectedInventoryItem.sku}`,
+          );
+          setSelectedInventoryItem(null);
+          setStockAdjustReason("");
+          setStockAdjustDelta("10");
+        } else {
+          showToast(data.error || "Không thể điều chỉnh tồn kho");
+        }
+      } catch {
+        showToast("Lỗi kết nối máy chủ kho hàng");
       }
-    } catch {
-      showToast("Lỗi kết nối máy chủ kho hàng");
-    }
+    });
   };
 
   // Filtered lists
@@ -1290,6 +1562,12 @@ export function AdminErpView({
     );
   }
 
+  const isInitialLoading = isLoading && !hasLoadedOnce;
+  const expectedKpiCount = Math.max(
+    1,
+    (canReadOrders ? 2 : 0) + (canReadUsers ? 1 : 0) + (canReadInventory ? 1 : 0),
+  );
+
   const roleDisplay =
     authSession.role === "admin"
       ? "Admin ERP"
@@ -1314,7 +1592,9 @@ export function AdminErpView({
           </StatusBadge>
           <button
             type="button"
-            onClick={refreshAllData}
+            onClick={() => {
+              void refreshAllData();
+            }}
             disabled={isLoading}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0] disabled:opacity-50"
           >
@@ -1336,7 +1616,11 @@ export function AdminErpView({
     >
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-2xl border border-[#d8b89c]/40 bg-[#3d2e24] px-5 py-3 text-[#faf5f0] shadow-xl">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-[60] flex items-center gap-3 rounded-2xl border border-[#d8b89c]/40 bg-[#3d2e24] px-5 py-3 text-[#faf5f0] shadow-xl"
+        >
           <CheckCircle2 className="h-4 w-4 shrink-0 text-[#d8b89c]" />
           <span className="text-xs font-medium">{toastMessage}</span>
           <button
@@ -1374,39 +1658,58 @@ export function AdminErpView({
 
           {/* KPI Cards Grid */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {canReadOrders && (
+            {isInitialLoading ? (
+              Array.from({ length: expectedKpiCount }).map((_, index) => (
+                <div
+                  key={index}
+                  aria-busy="true"
+                  className="flex flex-col justify-between rounded-2xl border border-[#e6d5c5] bg-white p-4 shadow-[0_2px_12px_rgba(61,46,36,0.04)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <SkeletonBlock className="h-3.5 w-28" />
+                    <SkeletonBlock className="h-8 w-8 rounded-xl" />
+                  </div>
+                  <SkeletonBlock className="mt-3 h-7 w-32" />
+                  <SkeletonBlock className="mt-2 h-3 w-40 max-w-full" />
+                </div>
+              ))
+            ) : (
               <>
-                <KpiStatCard
-                  label="Tổng doanh thu"
-                  value={formatVND(kpis?.totalRevenue || 0)}
-                  hint={`Hôm nay: ${formatVND(kpis?.todayRevenue || 0)}`}
-                  icon={<DollarSign className="h-4 w-4" />}
-                  tone="accent"
-                />
-                <KpiStatCard
-                  label="Đơn hàng vận hành"
-                  value={kpis?.totalOrders || 0}
-                  hint={`${kpis?.pendingOrdersCount || 0} chờ xử lý · ${kpis?.packingShippingCount || 0} đang giao`}
-                  icon={<Package className="h-4 w-4" />}
-                />
+                {canReadOrders && (
+                  <>
+                    <KpiStatCard
+                      label="Tổng doanh thu"
+                      value={formatVND(kpis?.totalRevenue || 0)}
+                      hint={`Hôm nay: ${formatVND(kpis?.todayRevenue || 0)}`}
+                      icon={<DollarSign className="h-4 w-4" />}
+                      tone="accent"
+                    />
+                    <KpiStatCard
+                      label="Đơn hàng vận hành"
+                      value={kpis?.totalOrders || 0}
+                      hint={`${kpis?.pendingOrdersCount || 0} chờ xử lý · ${kpis?.packingShippingCount || 0} đang giao`}
+                      icon={<Package className="h-4 w-4" />}
+                    />
+                  </>
+                )}
+                {canReadUsers && (
+                  <KpiStatCard
+                    label="Khách hàng hội viên"
+                    value={kpis?.totalCustomers || 0}
+                    hint={`${kpis?.activeCustomers || 0} tài khoản đang hoạt động`}
+                    icon={<Users className="h-4 w-4" />}
+                  />
+                )}
+                {canReadInventory && (
+                  <KpiStatCard
+                    label="Cảnh báo tồn kho"
+                    value={`${kpis?.lowStockCount || 0} SKU`}
+                    hint={`Chạm ngưỡng tái đặt hàng (≤ ${defaultReorderPoint} sp)`}
+                    icon={<AlertTriangle className="h-4 w-4" />}
+                    tone={(kpis?.lowStockCount || 0) > 0 ? "warning" : "default"}
+                  />
+                )}
               </>
-            )}
-            {canReadUsers && (
-              <KpiStatCard
-                label="Khách hàng hội viên"
-                value={kpis?.totalCustomers || 0}
-                hint={`${kpis?.activeCustomers || 0} tài khoản đang hoạt động`}
-                icon={<Users className="h-4 w-4" />}
-              />
-            )}
-            {canReadInventory && (
-              <KpiStatCard
-                label="Cảnh báo tồn kho"
-                value={`${kpis?.lowStockCount || 0} SKU`}
-                hint={`Chạm ngưỡng tái đặt hàng (≤ ${defaultReorderPoint} sp)`}
-                icon={<AlertTriangle className="h-4 w-4" />}
-                tone={(kpis?.lowStockCount || 0) > 0 ? "warning" : "default"}
-              />
             )}
           </div>
 
@@ -1415,7 +1718,7 @@ export function AdminErpView({
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <SectionCard
                 title="Sản phẩm cần nhập kho gấp"
-                description="Các SKU có lượng khả dụng nhỏ hơn hoặc bằng ngưỡng tái đặt hàng (reorder point)."
+                description="Các SKU có lượng khả dụng nhỏ hơn hoặc bằng ngưỡng tái đặt hàng."
                 actions={
                   <button
                     type="button"
@@ -1430,7 +1733,19 @@ export function AdminErpView({
                   </button>
                 }
               >
-                {kpis?.lowStockItems && kpis.lowStockItems.length > 0 ? (
+                {isInitialLoading ? (
+                  <div className="space-y-3" aria-busy="true" aria-label="Đang tải danh sách cảnh báo tồn kho">
+                    {Array.from({ length: 4 }).map((_, index) => (
+                      <div key={index} className="flex items-center justify-between gap-4 py-2">
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <SkeletonBlock className="h-3.5 w-3/4" />
+                          <SkeletonBlock className="h-3 w-1/2" />
+                        </div>
+                        <SkeletonBlock className="h-6 w-24 shrink-0 rounded-full" />
+                      </div>
+                    ))}
+                  </div>
+                ) : kpis?.lowStockItems && kpis.lowStockItems.length > 0 ? (
                   <div className="divide-y divide-[#efe2d4]">
                     {kpis.lowStockItems.map((item) => (
                       <div
@@ -1456,9 +1771,11 @@ export function AdminErpView({
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedInventoryItem(item);
-                                setStockAdjustDelta(20);
-                                setStockAdjustReason("Nhập hàng khẩn cấp do tồn kho dưới mức an toàn");
+                                openStockAdjustModal(
+                                  item,
+                                  "20",
+                                  "Nhập hàng khẩn cấp do tồn kho dưới mức an toàn",
+                                );
                                 selectTab("inventory");
                               }}
                               className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#3d2e24] hover:text-[#faf5f0]"
@@ -1482,7 +1799,7 @@ export function AdminErpView({
 
               <SectionCard
                 title="Nhật ký biến động kho vận"
-                description="5 giao dịch nhập xuất kho gần nhất được ghi nhận vào Audit Trail."
+                description="5 giao dịch nhập xuất kho gần nhất được ghi nhận vào nhật ký kiểm toán kho."
                 actions={
                   <button
                     type="button"
@@ -1494,7 +1811,19 @@ export function AdminErpView({
                   </button>
                 }
               >
-                {auditLogs.length === 0 ? (
+                {isInitialLoading ? (
+                  <div className="space-y-3" aria-busy="true" aria-label="Đang tải nhật ký kho vận">
+                    {Array.from({ length: 4 }).map((_, index) => (
+                      <div key={index} className="space-y-2 py-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <SkeletonBlock className="h-3.5 w-2/3" />
+                          <SkeletonBlock className="h-3 w-20" />
+                        </div>
+                        <SkeletonBlock className="h-3 w-1/2" />
+                      </div>
+                    ))}
+                  </div>
+                ) : auditLogs.length === 0 ? (
                   <EmptyStateCard
                     icon={<History className="h-5 w-5" />}
                     title="Chưa có biến động kho gần đây"
@@ -1604,7 +1933,11 @@ export function AdminErpView({
         <div className="space-y-6">
           <PortalPageHeader
             title="Khách hàng & Hội viên CRM"
-            badge={<StatusBadge tone="accent">{users.length} khách hàng</StatusBadge>}
+            badge={
+              <StatusBadge tone="accent">
+                {isInitialLoading ? "Đang tải..." : `${users.length} khách hàng`}
+              </StatusBadge>
+            }
             actions={
               canManageUsers ? (
                 <button
@@ -1651,7 +1984,9 @@ export function AdminErpView({
               </div>
             </div>
 
-            {filteredUsers.length === 0 ? (
+            {isInitialLoading ? (
+              <AdminTableSkeleton rows={6} />
+            ) : filteredUsers.length === 0 ? (
               <EmptyStateCard
                 icon={<Users className="h-6 w-6" />}
                 title="Không có khách hàng phù hợp"
@@ -1706,17 +2041,23 @@ export function AdminErpView({
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleUpdateUserPoints(u.id, 100)}
+                                disabled={isActionBusy(`user-points:${u.id}`)}
+                                onClick={() => {
+                                  void handleUpdateUserPoints(u.id, 100);
+                                }}
                                 title="Tặng 100 điểm thưởng"
-                                className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
+                                className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3] disabled:opacity-50"
                               >
-                                +100 pts
+                                {isActionBusy(`user-points:${u.id}`) ? "Đang lưu..." : "+100 pts"}
                               </button>
                               <select
                                 value={u.tier}
+                                disabled={isActionBusy(`user-tier:${u.id}`)}
                                 aria-label={`Đổi hạng thẻ cho ${u.fullName}`}
-                                onChange={(e) => handleChangeUserTier(u.id, e.target.value as UserTier)}
-                                className="rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-medium text-[#3d2e24]"
+                                onChange={(e) => {
+                                  void handleChangeUserTier(u.id, e.target.value as UserTier);
+                                }}
+                                className="rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-medium text-[#3d2e24] disabled:opacity-50"
                               >
                                 <option value="Member">Member</option>
                                 <option value="Silver">Silver</option>
@@ -1725,6 +2066,7 @@ export function AdminErpView({
                               </select>
                               <button
                                 type="button"
+                                disabled={isActionBusy(`user-lock:${u.id}`)}
                                 onClick={() => {
                                   void handleToggleUserLock(u);
                                 }}
@@ -1734,7 +2076,7 @@ export function AdminErpView({
                                     : "Khóa tài khoản khách hàng"
                                 }
                                 className={cn(
-                                  "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                                  "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50",
                                   u.status === "locked"
                                     ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                     : "border-red-200 bg-white text-red-700 hover:bg-red-50",
@@ -1774,9 +2116,13 @@ export function AdminErpView({
         <div className="space-y-6">
           <PortalPageHeader
             title="Nhân sự & Chi nhánh (RBAC)"
-            badge={<StatusBadge tone="accent">{staffList.length} nhân sự</StatusBadge>}
+            badge={
+              <StatusBadge tone="accent">
+                {isInitialLoading ? "Đang tải..." : `${staffList.length} nhân sự`}
+              </StatusBadge>
+            }
             actions={
-              canManageStaff ? (
+              canManageStaff || canManageBranches ? (
                 <div className="flex flex-wrap items-center gap-2">
                   {canManageBranches && (
                     <button
@@ -1788,17 +2134,19 @@ export function AdminErpView({
                       <span>Thêm chi nhánh</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewStaffRole("store_manager");
-                      setIsNewStaffModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Thêm nhân viên</span>
-                  </button>
+                  {canManageStaff && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewStaffRole("store_manager");
+                        setIsNewStaffModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-4 py-2 text-xs font-semibold text-[#faf5f0] shadow-sm transition hover:bg-[#2a1f18]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Thêm nhân viên</span>
+                    </button>
+                  )}
                 </div>
               ) : undefined
             }
@@ -1806,23 +2154,11 @@ export function AdminErpView({
 
           <SectionCard
             title="Danh bạ nhân sự nội bộ"
-            description="Đồng bộ trực tiếp từ nari_identity.provisioned_identities với nhật ký kiểm toán staff_audit_logs."
+            description="Đồng bộ trực tiếp từ hệ thống phân quyền nội bộ kèm nhật ký kiểm toán nhân sự."
             actions={
-              canManageStaff ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewStaffRole("store_manager");
-                    setIsNewStaffModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#e6d5c5] bg-[#faf5f0] px-3 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#f6ece3]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Thêm nhân viên</span>
-                </button>
-              ) : (
+              !canManageStaff ? (
                 <StatusBadge tone="neutral">Chỉ xem theo chi nhánh</StatusBadge>
-              )
+              ) : undefined
             }
           >
             <div className="mb-5 flex flex-wrap items-center gap-2 text-xs">
@@ -1850,7 +2186,34 @@ export function AdminErpView({
               ))}
             </div>
 
-            {filteredStaff.length === 0 ? (
+            {isInitialLoading ? (
+              <div
+                className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+                aria-busy="true"
+                aria-label="Đang tải danh bạ nhân sự"
+              >
+                {Array.from({ length: 3 }).map((_, index) => (
+                  <div
+                    key={index}
+                    className="space-y-3 rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/35 p-4"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-2">
+                        <SkeletonBlock className="h-4 w-16" />
+                        <SkeletonBlock className="h-4 w-36" />
+                        <SkeletonBlock className="h-3 w-24" />
+                      </div>
+                      <SkeletonBlock className="h-5 w-20 rounded-full" />
+                    </div>
+                    <div className="space-y-2 pt-1">
+                      <SkeletonBlock className="h-3 w-4/5" />
+                      <SkeletonBlock className="h-3 w-3/4" />
+                      <SkeletonBlock className="h-3 w-1/2" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : filteredStaff.length === 0 ? (
               <EmptyStateCard
                 icon={<ShieldCheck className="h-6 w-6" />}
                 title="Không có nhân sự phù hợp bộ lọc"
@@ -1940,7 +2303,7 @@ export function AdminErpView({
                             </button>
                             <button
                               type="button"
-                              disabled={isSelf}
+                              disabled={isSelf || isActionBusy(`staff-toggle:${staff.id}`)}
                               title={
                                 isSelf
                                   ? "Không thể tự khóa tài khoản Quản trị viên của chính mình"
@@ -1988,21 +2351,14 @@ export function AdminErpView({
               title="Quản lý Chi nhánh / Cửa hàng"
               description="Quản lý mạng lưới cửa hàng & kho Nari Home, bật/tắt giao nhanh NariNow 2H và trạng thái hoạt động."
               actions={
-                canManageBranches ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsNewBranchModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3d2e24] px-3.5 py-1.5 text-xs font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Thêm chi nhánh</span>
-                  </button>
-                ) : (
-                  <StatusBadge tone="neutral">{branches.length} chi nhánh</StatusBadge>
-                )
+                <StatusBadge tone="neutral">
+                  {isInitialLoading ? "Đang tải..." : `${branches.length} chi nhánh`}
+                </StatusBadge>
               }
             >
-              {branches.length === 0 ? (
+              {isInitialLoading ? (
+                <AdminTableSkeleton rows={4} />
+              ) : branches.length === 0 ? (
                 <EmptyStateCard
                   icon={<Building2 className="h-6 w-6" />}
                   title="Chưa có dữ liệu chi nhánh"
@@ -2060,13 +2416,14 @@ export function AdminErpView({
                                 <div className="flex items-center justify-end gap-1.5">
                                   <button
                                     type="button"
+                                    disabled={isActionBusy(`branch-toggle:${branch.id}`)}
                                     onClick={() => {
                                       void handleToggleBranchFlag(branch, {
                                         supportsNowfree2h: !nowfreeEnabled,
                                       });
                                     }}
                                     className={cn(
-                                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50",
                                       nowfreeEnabled
                                         ? "border-[#b86b4b]/40 bg-[#faf5f0] text-[#b86b4b] hover:bg-[#f6ece3]"
                                         : "border-[#e6d5c5] bg-white text-[#6e5a4f] hover:bg-[#faf5f0]",
@@ -2076,13 +2433,14 @@ export function AdminErpView({
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={isActionBusy(`branch-toggle:${branch.id}`)}
                                     onClick={() => {
                                       void handleToggleBranchFlag(branch, {
                                         isActive: !branchActive,
                                       });
                                     }}
                                     className={cn(
-                                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50",
                                       branchActive
                                         ? "border-red-200 bg-white text-red-700 hover:bg-red-50"
                                         : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
@@ -2112,7 +2470,11 @@ export function AdminErpView({
         <div className="space-y-6">
           <PortalPageHeader
             title="Đơn hàng & Điều phối NariNow 2H"
-            badge={<StatusBadge tone="accent">{orders.length} đơn hàng</StatusBadge>}
+            badge={
+              <StatusBadge tone="accent">
+                {isInitialLoading ? "Đang tải..." : `${orders.length} đơn hàng`}
+              </StatusBadge>
+            }
             actions={
               canWriteOrders ? (
                 <button
@@ -2179,7 +2541,9 @@ export function AdminErpView({
               )}
             </div>
 
-            {filteredOrders.length === 0 ? (
+            {isInitialLoading ? (
+              <AdminTableSkeleton rows={6} />
+            ) : filteredOrders.length === 0 ? (
               <EmptyStateCard
                 icon={<ShoppingBag className="h-6 w-6" />}
                 title="Không có đơn hàng trong trạng thái này"
@@ -2257,8 +2621,11 @@ export function AdminErpView({
                             {canWriteOrders && o.status === "pending" && (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceOrderStatus(o.id, "confirmed")}
-                                className="rounded-lg bg-[#3d2e24] px-2.5 py-1 text-[11px] font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18]"
+                                disabled={isActionBusy(`order-status:${o.id}`)}
+                                onClick={() => {
+                                  void handleAdvanceOrderStatus(o.id, "confirmed");
+                                }}
+                                className="rounded-lg bg-[#3d2e24] px-2.5 py-1 text-[11px] font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18] disabled:opacity-50"
                               >
                                 Xác nhận đơn
                               </button>
@@ -2266,8 +2633,11 @@ export function AdminErpView({
                             {(canWriteOrders || canPackOrders) && o.status === "confirmed" && (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceOrderStatus(o.id, "packing")}
-                                className="rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-800"
+                                disabled={isActionBusy(`order-status:${o.id}`)}
+                                onClick={() => {
+                                  void handleAdvanceOrderStatus(o.id, "packing");
+                                }}
+                                className="rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-800 disabled:opacity-50"
                               >
                                 Đóng gói
                               </button>
@@ -2275,8 +2645,11 @@ export function AdminErpView({
                             {(canWriteOrders || canPackOrders) && o.status === "packing" && (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceOrderStatus(o.id, "shipping")}
-                                className="rounded-lg bg-[#b86b4b] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#9f593c]"
+                                disabled={isActionBusy(`order-status:${o.id}`)}
+                                onClick={() => {
+                                  void handleAdvanceOrderStatus(o.id, "shipping");
+                                }}
+                                className="rounded-lg bg-[#b86b4b] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#9f593c] disabled:opacity-50"
                               >
                                 Giao NariNow 2H
                               </button>
@@ -2284,8 +2657,11 @@ export function AdminErpView({
                             {canWriteOrders && o.status === "shipping" && (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceOrderStatus(o.id, "delivered")}
-                                className="rounded-lg bg-[#3d2e24] px-2.5 py-1 text-[11px] font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18]"
+                                disabled={isActionBusy(`order-status:${o.id}`)}
+                                onClick={() => {
+                                  void handleAdvanceOrderStatus(o.id, "delivered");
+                                }}
+                                className="rounded-lg bg-[#3d2e24] px-2.5 py-1 text-[11px] font-semibold text-[#faf5f0] transition hover:bg-[#2a1f18] disabled:opacity-50"
                               >
                                 Hoàn tất
                               </button>
@@ -2303,11 +2679,15 @@ export function AdminErpView({
                                   <span>Xác nhận thu tiền</span>
                                 </button>
                               )}
-                            {canWriteOrders && (o.status === "pending" || o.status === "confirmed") && (
+                            {((canCancelPendingOrders && o.status === "pending") ||
+                              (canWriteOrders && o.status === "confirmed")) && (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceOrderStatus(o.id, "cancelled")}
-                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 transition hover:bg-red-50"
+                                disabled={isActionBusy(`order-status:${o.id}`)}
+                                onClick={() => {
+                                  void handleAdvanceOrderStatus(o.id, "cancelled");
+                                }}
+                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
                               >
                                 Hủy đơn
                               </button>
@@ -2315,8 +2695,11 @@ export function AdminErpView({
                             {canWriteOrders && (o.status === "shipping" || o.status === "delivered") && (
                               <button
                                 type="button"
-                                onClick={() => handleAdvanceOrderStatus(o.id, "returned")}
-                                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-50"
+                                disabled={isActionBusy(`order-status:${o.id}`)}
+                                onClick={() => {
+                                  void handleAdvanceOrderStatus(o.id, "returned");
+                                }}
+                                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-50 disabled:opacity-50"
                               >
                                 Hoàn đơn
                               </button>
@@ -2356,7 +2739,11 @@ export function AdminErpView({
         <div className="space-y-6">
           <PortalPageHeader
             title="Tồn kho đa chi nhánh"
-            badge={<StatusBadge tone="accent">{inventory.length} SKU</StatusBadge>}
+            badge={
+              <StatusBadge tone="accent">
+                {isInitialLoading ? "Đang tải..." : `${inventory.length} SKU`}
+              </StatusBadge>
+            }
             actions={
               isAdmin ? (
                 <button
@@ -2422,7 +2809,9 @@ export function AdminErpView({
               </div>
             </div>
 
-            {filteredInventory.length === 0 ? (
+            {isInitialLoading ? (
+              <AdminTableSkeleton rows={6} />
+            ) : filteredInventory.length === 0 ? (
               <EmptyStateCard
                 icon={<Warehouse className="h-6 w-6" />}
                 title="Không có SKU phù hợp"
@@ -2500,22 +2889,26 @@ export function AdminErpView({
                             <div className="flex flex-wrap items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedInventoryItem(item);
-                                  setStockAdjustDelta(20);
-                                  setStockAdjustReason("Nhập hàng bổ sung từ Nhà phân phối");
-                                }}
+                                onClick={() =>
+                                  openStockAdjustModal(
+                                    item,
+                                    "20",
+                                    "Nhập hàng bổ sung từ Nhà phân phối",
+                                  )
+                                }
                                 className="rounded-lg border border-[#e6d5c5] bg-[#faf5f0] px-2.5 py-1 text-[11px] font-semibold text-[#3d2e24] transition hover:bg-[#3d2e24] hover:text-[#faf5f0]"
                               >
                                 + Nhập kho
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedInventoryItem(item);
-                                  setStockAdjustDelta(-5);
-                                  setStockAdjustReason("Xuất kho điều chuyển hoặc bán lẻ");
-                                }}
+                                onClick={() =>
+                                  openStockAdjustModal(
+                                    item,
+                                    "-5",
+                                    "Xuất kho điều chuyển hoặc bán lẻ",
+                                  )
+                                }
                                 className="rounded-lg border border-[#e6d5c5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#6e5a4f] transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
                               >
                                 - Xuất
@@ -2534,7 +2927,7 @@ export function AdminErpView({
                               <button
                                 type="button"
                                 onClick={() => openReorderPointModal(item)}
-                                title="Chỉnh ngưỡng cảnh báo tồn kho (reorderPoint)"
+                                title="Chỉnh ngưỡng tái đặt hàng"
                                 className="inline-flex items-center gap-1 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-[11px] font-semibold text-[#5c493e] transition hover:bg-[#faf5f0]"
                               >
                                 <SlidersHorizontal className="h-3 w-3" />
@@ -2555,10 +2948,12 @@ export function AdminErpView({
 
           {/* Audit Trail */}
           <SectionCard
-            title="Nhật ký kiểm định & điều chỉnh kho (Audit Trail)"
+            title="Nhật ký kiểm định & điều chỉnh kho"
             description="Lịch sử đầy đủ mọi biến động số lượng tồn kho kèm mã nhân sự thực hiện."
           >
-            {auditLogs.length === 0 ? (
+            {isInitialLoading ? (
+              <AdminTableSkeleton rows={4} />
+            ) : auditLogs.length === 0 ? (
               <EmptyStateCard
                 icon={<History className="h-5 w-5" />}
                 title="Chưa có bản ghi kiểm định kho"
@@ -2680,7 +3075,8 @@ export function AdminErpView({
             title="SEO & Structured Data (JSON-LD) Audit"
             description="Kiểm tra nhanh trạng thái sitemap, robots và cấu trúc dữ liệu có cấu trúc trên các tuyến chính."
             actions={
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <StatusBadge tone="neutral">Dữ liệu tham khảo tĩnh</StatusBadge>
                 <Link
                   href="/sitemap.xml"
                   target="_blank"
@@ -2767,26 +3163,39 @@ export function AdminErpView({
       )}
 
       {/* =================================================================== */}
-      {/* TAB: KHUYẾN MÃI & VOUCHER / FLASH SALE                              */}
+      {/* TAB: KHUYẾN MÃI & VOUCHER / FLASH SALE (KEEP-ALIVE ONCE VISITED)    */}
       {/* =================================================================== */}
-      {effectiveTab === "vouchers" && (canReadOrders || canManagePromotions) && (
-        <AdminVouchersPanel canManage={canManagePromotions} />
-      )}
+      {(mountedSubTabs.vouchers || effectiveTab === "vouchers") &&
+        (canReadOrders || canManagePromotions) && (
+          <div className={effectiveTab === "vouchers" ? "space-y-6" : "hidden"}>
+            <PortalPageHeader title="Khuyến mãi & Voucher" />
+            <AdminVouchersPanel canManage={canManagePromotions} />
+          </div>
+        )}
 
       {/* =================================================================== */}
-      {/* TAB: BÁO CÁO DOANH THU & BẢO HÀNH RMA                               */}
+      {/* TAB: BÁO CÁO DOANH THU & BẢO HÀNH RMA (KEEP-ALIVE ONCE VISITED)     */}
       {/* =================================================================== */}
-      {effectiveTab === "analytics_rma" && (canReadAnalytics || canManageWarranty) && (
-        <AdminAnalyticsRmaPanel
-          canReadAnalytics={canReadAnalytics}
-          canManageWarranty={canManageWarranty}
-        />
-      )}
+      {(mountedSubTabs.analytics_rma || effectiveTab === "analytics_rma") &&
+        (canReadAnalytics || canManageWarranty) && (
+          <div className={effectiveTab === "analytics_rma" ? "space-y-6" : "hidden"}>
+            <PortalPageHeader title="Báo cáo & Bảo hành RMA" />
+            <AdminAnalyticsRmaPanel
+              canReadAnalytics={canReadAnalytics}
+              canManageWarranty={canManageWarranty}
+            />
+          </div>
+        )}
 
       {/* =================================================================== */}
-      {/* TAB: KIỂM DUYỆT ĐÁNH GIÁ & HỎI ĐÁP                                  */}
+      {/* TAB: KIỂM DUYỆT ĐÁNH GIÁ & HỎI ĐÁP (KEEP-ALIVE ONCE VISITED)        */}
       {/* =================================================================== */}
-      {effectiveTab === "reviews" && canModerateReviews && <AdminReviewsPanel />}
+      {(mountedSubTabs.reviews || effectiveTab === "reviews") && canModerateReviews && (
+        <div className={effectiveTab === "reviews" ? "space-y-6" : "hidden"}>
+          <PortalPageHeader title="Đánh giá & Hỏi đáp" />
+          <AdminReviewsPanel />
+        </div>
+      )}
 
       {/* =================================================================== */}
       {/* MODAL: THÊM KHÁCH HÀNG MỚI                                          */}
@@ -2819,23 +3228,25 @@ export function AdminErpView({
                 const tier = String(fd.get("tier") || "Member") as UserTier;
                 const address = String(fd.get("address") || "");
 
-                try {
-                  const res = await fetch("/api/admin/users", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ fullName, phone, email, tier, address }),
-                  });
-                  const data = await res.json();
-                  if (data.success) {
-                    setUsers((prev) => [data.user, ...prev]);
-                    showToast(`Tạo thành công khách hàng: ${data.user.fullName}`);
-                    setIsNewUserModalOpen(false);
-                  } else {
-                    showToast(data.error || "Lỗi tạo khách hàng");
+                await runGuardedAction("new-user", async () => {
+                  try {
+                    const res = await fetch("/api/admin/users", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ fullName, phone, email, tier, address }),
+                    });
+                    const data = await res.json();
+                    if (data.success) {
+                      setUsers((prev) => [data.user, ...prev]);
+                      showToast(`Tạo thành công khách hàng: ${data.user.fullName}`);
+                      setIsNewUserModalOpen(false);
+                    } else {
+                      showToast(data.error || "Lỗi tạo khách hàng");
+                    }
+                  } catch {
+                    showToast("Lỗi kết nối máy chủ");
                   }
-                } catch {
-                  showToast("Lỗi kết nối máy chủ");
-                }
+                });
               }}
               className="mt-4 space-y-3.5 text-xs"
             >
@@ -2903,9 +3314,10 @@ export function AdminErpView({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18]"
+                  disabled={isActionBusy("new-user")}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
                 >
-                  Tạo khách hàng
+                  {isActionBusy("new-user") ? "Đang tạo..." : "Tạo khách hàng"}
                 </button>
               </div>
             </form>
@@ -2959,10 +3371,17 @@ export function AdminErpView({
                   Số lượng thay đổi (dương là Nhập, âm là Xuất) *
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   required
                   value={stockAdjustDelta}
-                  onChange={(e) => setStockAdjustDelta(parseInt(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (/^[+-]?\d*$/.test(next)) {
+                      setStockAdjustDelta(next);
+                    }
+                  }}
+                  placeholder="Ví dụ: 20 hoặc -5"
                   className={cn(modalInputClass, "font-bold")}
                 />
               </div>
@@ -2981,25 +3400,33 @@ export function AdminErpView({
                   onChange={(e) => setStockAdjustBranch(e.target.value)}
                   className={modalInputClass}
                 >
-                  {(activeBranches.length > 0
-                    ? activeBranches
-                    : selectedInventoryItem.branchStock.map((b) => ({
-                        id: b.branchId,
-                        code: b.branchCode || b.branchId,
-                        name: b.branchName,
-                      }))
-                  ).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.code ? `${b.code} - ` : ""}
-                      {b.name}
-                    </option>
-                  ))}
+                  {(() => {
+                    const baseOptions =
+                      activeBranches.length > 0
+                        ? activeBranches
+                        : selectedInventoryItem.branchStock.map((b) => ({
+                            id: b.branchId,
+                            code: b.branchCode || b.branchId,
+                            name: b.branchName,
+                          }));
+                    const extraBranch =
+                      stockAdjustBranch && !baseOptions.some((b) => b.id === stockAdjustBranch)
+                        ? branches.find((b) => b.id === stockAdjustBranch)
+                        : undefined;
+                    const options = extraBranch ? [extraBranch, ...baseOptions] : baseOptions;
+                    return options.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code ? `${b.code} - ` : ""}
+                        {b.name}
+                      </option>
+                    ));
+                  })()}
                 </select>
               </div>
 
               <div>
                 <label className="mb-1 block font-semibold text-[#5c493e]">
-                  Lý do điều chỉnh (lưu vào Audit Trail) *
+                  Lý do điều chỉnh (lưu vào nhật ký kho) *
                 </label>
                 <textarea
                   rows={2}
@@ -3021,9 +3448,10 @@ export function AdminErpView({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18]"
+                  disabled={isActionBusy("stock-adjust")}
+                  className="rounded-xl bg-[#3d2e24] px-4 py-2 font-semibold text-[#faf5f0] hover:bg-[#2a1f18] disabled:opacity-50"
                 >
-                  Xác nhận điều chỉnh
+                  {isActionBusy("stock-adjust") ? "Đang cập nhật..." : "Xác nhận điều chỉnh"}
                 </button>
               </div>
             </form>
@@ -4213,7 +4641,7 @@ export function AdminErpView({
 
               <div>
                 <label className="mb-1 block font-semibold text-[#5c493e]">
-                  Ngưỡng cảnh báo mới (reorderPoint) *
+                  Ngưỡng tái đặt hàng mới *
                 </label>
                 <input
                   type="number"

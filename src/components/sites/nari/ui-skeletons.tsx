@@ -384,46 +384,88 @@ export function AdminTableSkeleton({ rows = 5 }: { rows?: number }) {
   );
 }
 
-/** Admin ERP portal skeleton with header bar, 4 KPI cards, tabs, and data table. */
+/** Backoffice shell skeleton mirroring BackofficeShell sidebar, sticky topbar, KPIs, and data table. */
 export function AdminErpSkeleton() {
   return (
-    <div className="min-h-screen bg-[#faf5f0]" aria-busy="true" aria-label="Đang tải cổng quản trị ERP">
-      <div className="border-b border-[#2a1f18]/30 bg-[#3d2e24] px-4 py-4">
-        <div className="wrap flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="h-6 w-60 max-w-full rounded bg-[#6e5a4f]/50" />
-            <div className="h-3.5 w-72 max-w-full rounded bg-[#6e5a4f]/40" />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="h-8 w-24 rounded bg-[#6e5a4f]/50" />
-            <div className="h-8 w-24 rounded bg-[#6e5a4f]/50" />
-            <div className="h-8 w-20 rounded bg-[#6e5a4f]/50" />
+    <div
+      className="min-h-screen bg-[#faf5f0] lg:grid lg:grid-cols-[260px_minmax(0,1fr)]"
+      aria-busy="true"
+      aria-label="Đang tải cổng quản trị ERP"
+    >
+      {/* Left desktop sidebar */}
+      <aside
+        className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col bg-gradient-to-b from-[#3d2e24] via-[#2f231b] to-[#1e1b18]"
+        aria-hidden="true"
+      >
+        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-white/10" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="h-4 w-24 rounded bg-white/15" />
+            <div className="h-2.5 w-20 rounded bg-white/10" />
           </div>
         </div>
-      </div>
 
-      <div className="border-b border-[#e6d5c5] bg-white">
-        <div className="wrap flex items-center gap-4 overflow-hidden px-4 py-3">
-          <SkeletonBlock className="h-6 w-28 shrink-0" />
-          <SkeletonBlock className="h-6 w-32 shrink-0" />
-          <SkeletonBlock className="h-6 w-28 shrink-0" />
-          <SkeletonBlock className="hidden h-6 w-32 shrink-0 sm:block" />
-          <SkeletonBlock className="hidden h-6 w-28 shrink-0 md:block" />
+        <div className="flex-1 space-y-5 px-3 py-4">
+          <div className="space-y-1.5">
+            <div className="mx-3 mb-2 h-2.5 w-20 rounded bg-white/10" />
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={`nav-primary-${index}`} className="h-9 w-full rounded-xl bg-white/10" />
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <div className="mx-3 mb-2 h-2.5 w-24 rounded bg-white/10" />
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div key={`nav-secondary-${index}`} className="h-9 w-full rounded-xl bg-white/8" />
+            ))}
+          </div>
         </div>
-      </div>
 
-      <div className="wrap space-y-6 px-4 py-6">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="space-y-3 rounded-xl border border-[#e6d5c5] bg-white p-5">
-              <SkeletonBlock className="h-3.5 w-24" />
-              <SkeletonBlock className="h-7 w-32" />
-              <SkeletonBlock className="h-3 w-20" />
+        <div className="space-y-3 border-t border-white/10 p-4">
+          <div className="space-y-1.5 rounded-xl bg-white/5 px-3 py-2.5">
+            <div className="h-3.5 w-28 rounded bg-white/15" />
+            <div className="h-2.5 w-20 rounded bg-white/10" />
+          </div>
+          <div className="h-8 w-full rounded-xl bg-white/10" />
+        </div>
+      </aside>
+
+      {/* Right column: sticky topbar + main content */}
+      <div className="flex min-w-0 flex-col">
+        <div className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[#e6d5c5] bg-white/90 px-4 py-3 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-3">
+            <SkeletonBlock className="h-9 w-9 rounded-xl lg:hidden" />
+            <SkeletonBlock className="h-3.5 w-44 max-w-full" />
+          </div>
+          <div className="flex items-center gap-2">
+            <SkeletonBlock className="h-8 w-24 rounded-xl" />
+            <SkeletonBlock className="hidden h-8 w-24 rounded-xl sm:block" />
+          </div>
+        </div>
+
+        <div className="mx-auto w-full max-w-[1440px] flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <SkeletonBlock className="h-8 w-56 max-w-full rounded-lg" />
+              <SkeletonBlock className="h-6 w-20 rounded-full" />
             </div>
-          ))}
-        </div>
+            <SkeletonBlock className="h-9 w-32 rounded-xl" />
+          </div>
 
-        <AdminTableSkeleton rows={6} />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={index} className="space-y-3 rounded-2xl border border-[#e6d5c5] bg-white p-4">
+                <div className="flex items-center justify-between">
+                  <SkeletonBlock className="h-3.5 w-24" />
+                  <SkeletonBlock className="h-8 w-8 rounded-xl" />
+                </div>
+                <SkeletonBlock className="h-7 w-28" />
+                <SkeletonBlock className="h-3 w-20" />
+              </div>
+            ))}
+          </div>
+
+          <AdminTableSkeleton rows={6} />
+        </div>
       </div>
     </div>
   );

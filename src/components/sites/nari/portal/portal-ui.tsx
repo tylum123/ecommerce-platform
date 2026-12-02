@@ -100,7 +100,7 @@ export function SectionCard({
       {(title || actions) && (
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#efe2d4] bg-[#faf5f0]/60 px-5 py-4">
           <div className="min-w-0">
-            {title && <h2 className="text-sm font-bold text-[#3d2e24]">{title}</h2>}
+            {title && <h2 className="font-sans text-sm font-bold text-[#3d2e24]">{title}</h2>}
             {description && <p className="mt-0.5 text-xs text-[#6e5a4f]">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -136,7 +136,7 @@ export function EmptyStateCard({
           {icon}
         </div>
       )}
-      <h3 className="text-sm font-semibold text-[#3d2e24]">{title}</h3>
+      <h3 className="font-sans text-sm font-semibold text-[#3d2e24]">{title}</h3>
       {description && <p className="mt-1 max-w-md text-xs leading-relaxed text-[#6e5a4f]">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>

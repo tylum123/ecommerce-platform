@@ -288,8 +288,9 @@ test("code-splitting boundaries use next/dynamic (ssr: false) and layout mounts 
   assert.match(adminLoaderSrc, /import\s+dynamic\s+from\s+["']next\/dynamic["']/);
   assert.match(
     adminLoaderSrc,
-    /dynamic\([\s\S]*?admin-erp-view[\s\S]*?ssr:\s*false[\s\S]*?AdminErpSkeleton[\s\S]*?\)/,
+    /dynamic\([\s\S]*?admin-erp-view[\s\S]*?AdminErpSkeleton[\s\S]*?\)/,
   );
+  assert.doesNotMatch(adminLoaderSrc, /ssr:\s*false/);
 
   const layoutSrc = readProjectFile("src/app/layout.tsx");
   assert.match(layoutSrc, /import\s*\{[^}]*\bSuspense\b[^}]*\}\s*from\s+["']react["']/);

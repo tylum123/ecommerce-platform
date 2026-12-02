@@ -25,7 +25,7 @@ import type {
   UserRecord,
 } from "@/lib/erp-types";
 import type { StaffWorkspace } from "@/lib/staff-workspaces";
-import { SectionCard, StatusBadge } from "@/components/sites/nari/portal/portal-ui";
+import { EmptyStateCard, SectionCard, StatusBadge } from "@/components/sites/nari/portal/portal-ui";
 import { AdminReviewsPanel } from "@/components/sites/nari/admin-reviews-panel";
 
 function escapeHtml(input: string): string {
@@ -134,6 +134,38 @@ const ORDER_STATUS_TONES: Record<ErpOrderStatus, "neutral" | "accent" | "success
   returned: "danger",
 };
 
+interface CheckedJsonResult<T> {
+  ok: boolean;
+  status: number;
+  data: Partial<T> & { ok?: boolean; error?: string };
+  error?: string;
+}
+
+async function fetchJsonChecked<T extends Record<string, unknown>>(
+  url: string,
+): Promise<CheckedJsonResult<T>> {
+  const res = await fetch(url, { cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as Partial<T> & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || data.ok === false) {
+    const fallback =
+      res.status === 401 || res.status === 403
+        ? "Phiên đăng nhập hết hạn hoặc bạn không có quyền truy cập dữ liệu này."
+        : res.status === 503
+          ? "Dịch vụ hệ thống tạm thời gián đoạn. Vui lòng thử lại sau."
+          : "Không thể tải dữ liệu nghiệp vụ cho phân hệ này.";
+    return {
+      ok: false,
+      status: res.status,
+      data,
+      error: typeof data.error === "string" && data.error.trim() ? data.error : fallback,
+    };
+  }
+  return { ok: true, status: res.status, data };
+}
+
 export function StaffWorkspaceConsole({
   workspace,
   userBranchId,
@@ -154,49 +186,70 @@ export function StaffWorkspaceConsole({
   const [customers, setCustomers] = useState<UserRecord[]>([]);
 
   const [activeSubTab, setActiveSubTab] = useState<"primary" | "secondary" | "tertiary">("primary");
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(userBranchId || "");
+  const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
   const [noteDraftByOrder, setNoteDraftByOrder] = useState<Record<string, string>>({});
   const [paymentRefByOrder, setPaymentRefByOrder] = useState<Record<string, string>>({});
   const [stockDeltaBySku, setStockDeltaBySku] = useState<Record<string, string>>({});
   const [stockReasonBySku, setStockReasonBySku] = useState<Record<string, string>>({});
 
   const fetchWorkspacePayload = useCallback(async () => {
+    const errors: string[] = [];
+    const collectError = (result: { ok: boolean; error?: string }) => {
+      if (!result.ok && result.error && !errors.includes(result.error)) {
+        errors.push(result.error);
+      }
+    };
+
     if (workspace.slug === "kho") {
       const [ordRes, invRes] = await Promise.all([
-        fetch("/api/admin/orders", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/admin/inventory?includeLogs=true", { cache: "no-store" }).then((r) => r.json()),
+        fetchJsonChecked<{ orders: ErpOrderRecord[] }>("/api/admin/orders"),
+        fetchJsonChecked<{ inventory: InventoryRecord[]; auditLogs: InventoryAuditLog[] }>(
+          "/api/admin/inventory?includeLogs=true",
+        ),
       ]);
+      collectError(ordRes);
+      collectError(invRes);
       return {
-        orders: ordRes?.ok && Array.isArray(ordRes.orders) ? (ordRes.orders as ErpOrderRecord[]) : null,
-        inventory: invRes?.ok && Array.isArray(invRes.inventory) ? (invRes.inventory as InventoryRecord[]) : null,
-        auditLogs: invRes?.ok && Array.isArray(invRes.auditLogs) ? (invRes.auditLogs as InventoryAuditLog[]) : null,
+        orders: ordRes.ok && Array.isArray(ordRes.data.orders) ? ordRes.data.orders : null,
+        inventory: invRes.ok && Array.isArray(invRes.data.inventory) ? invRes.data.inventory : null,
+        auditLogs: invRes.ok && Array.isArray(invRes.data.auditLogs) ? invRes.data.auditLogs : null,
         staff: null,
         customers: null,
+        errorMessage: errors.join(" "),
       };
     }
     if (workspace.slug === "cua-hang") {
       const [ordRes, invRes, staffRes] = await Promise.all([
-        fetch("/api/admin/orders", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/admin/inventory", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/admin/staff", { cache: "no-store" }).then((r) => r.json()),
+        fetchJsonChecked<{ orders: ErpOrderRecord[] }>("/api/admin/orders"),
+        fetchJsonChecked<{ inventory: InventoryRecord[] }>("/api/admin/inventory"),
+        fetchJsonChecked<{ staff: StaffRecord[] }>("/api/admin/staff"),
       ]);
+      collectError(ordRes);
+      collectError(invRes);
+      collectError(staffRes);
       return {
-        orders: ordRes?.ok && Array.isArray(ordRes.orders) ? (ordRes.orders as ErpOrderRecord[]) : null,
-        inventory: invRes?.ok && Array.isArray(invRes.inventory) ? (invRes.inventory as InventoryRecord[]) : null,
+        orders: ordRes.ok && Array.isArray(ordRes.data.orders) ? ordRes.data.orders : null,
+        inventory: invRes.ok && Array.isArray(invRes.data.inventory) ? invRes.data.inventory : null,
         auditLogs: null,
-        staff: staffRes?.ok && Array.isArray(staffRes.staff) ? (staffRes.staff as StaffRecord[]) : null,
+        staff: staffRes.ok && Array.isArray(staffRes.data.staff) ? staffRes.data.staff : null,
         customers: null,
+        errorMessage: errors.join(" "),
       };
     }
     const [ordRes, userRes] = await Promise.all([
-      fetch("/api/admin/orders", { cache: "no-store" }).then((r) => r.json()),
-      fetch("/api/admin/users", { cache: "no-store" }).then((r) => r.json()),
+      fetchJsonChecked<{ orders: ErpOrderRecord[] }>("/api/admin/orders"),
+      fetchJsonChecked<{ users: UserRecord[] }>("/api/admin/users"),
     ]);
+    collectError(ordRes);
+    collectError(userRes);
     return {
-      orders: ordRes?.ok && Array.isArray(ordRes.orders) ? (ordRes.orders as ErpOrderRecord[]) : null,
+      orders: ordRes.ok && Array.isArray(ordRes.data.orders) ? ordRes.data.orders : null,
       inventory: null,
       auditLogs: null,
       staff: null,
-      customers: userRes?.ok && Array.isArray(userRes.users) ? (userRes.users as UserRecord[]) : null,
+      customers: userRes.ok && Array.isArray(userRes.data.users) ? userRes.data.users : null,
+      errorMessage: errors.join(" "),
     };
   }, [workspace.slug]);
 
@@ -210,6 +263,7 @@ export function StaffWorkspaceConsole({
       if (payload.auditLogs) setAuditLogs(payload.auditLogs);
       if (payload.staff) setStaff(payload.staff);
       if (payload.customers) setCustomers(payload.customers);
+      setError(payload.errorMessage);
     } catch {
       setError("Không thể tải dữ liệu nghiệp vụ cho phân hệ này.");
     } finally {
@@ -227,7 +281,7 @@ export function StaffWorkspaceConsole({
         if (payload.auditLogs) setAuditLogs(payload.auditLogs);
         if (payload.staff) setStaff(payload.staff);
         if (payload.customers) setCustomers(payload.customers);
-        setError("");
+        setError(payload.errorMessage);
       })
       .catch(() => {
         if (active) setError("Không thể tải dữ liệu nghiệp vụ cho phân hệ này.");
@@ -275,9 +329,23 @@ export function StaffWorkspaceConsole({
     }
   };
 
+  const branchOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of inventory) {
+      for (const bs of item.branchStock) {
+        if (bs.branchId && !map.has(bs.branchId)) {
+          map.set(bs.branchId, bs.branchName || bs.branchCode || bs.branchId);
+        }
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [inventory]);
+
+  const effectiveBranchId = userBranchId || selectedBranchId || branchOptions[0]?.id || "";
+
   const adjustStock = async (item: InventoryRecord) => {
     const rawDelta = Number(stockDeltaBySku[item.sku] ?? "");
-    const branchId = userBranchId || item.branchStock[0]?.branchId || "";
+    const branchId = effectiveBranchId || item.branchStock[0]?.branchId || "";
     if (!Number.isInteger(rawDelta) || rawDelta === 0) {
       setError("Vui lòng nhập số lượng điều chỉnh nguyên khác 0 (ví dụ +10 hoặc -2).");
       return;
@@ -321,20 +389,23 @@ export function StaffWorkspaceConsole({
     }
   };
 
+  const workspaceOrders = useMemo(() => {
+    if (workspace.slug === "kho") {
+      return orders.filter((o) => ["confirmed", "packing", "shipping"].includes(o.status));
+    }
+    return orders;
+  }, [orders, workspace.slug]);
+
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = orders;
-    if (workspace.slug === "kho") {
-      list = list.filter((o) => ["confirmed", "packing", "shipping"].includes(o.status));
-    }
-    if (!q) return list;
-    return list.filter(
+    if (!q) return workspaceOrders;
+    return workspaceOrders.filter(
       (o) =>
         o.orderCode.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
         o.customerPhone.includes(q),
     );
-  }, [orders, search, workspace.slug]);
+  }, [workspaceOrders, search]);
 
   const filteredInventory = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -358,10 +429,37 @@ export function StaffWorkspaceConsole({
     );
   }, [customers, search]);
 
+  const filteredAuditLogs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return auditLogs;
+    return auditLogs.filter(
+      (log) =>
+        log.sku.toLowerCase().includes(q) ||
+        (log.productName || "").toLowerCase().includes(q) ||
+        log.reason.toLowerCase().includes(q) ||
+        log.staffCode.toLowerCase().includes(q) ||
+        log.branchName.toLowerCase().includes(q),
+    );
+  }, [auditLogs, search]);
+
+  const filteredStaff = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return staff;
+    return staff.filter(
+      (member) =>
+        member.fullName.toLowerCase().includes(q) ||
+        member.employeeCode.toLowerCase().includes(q) ||
+        member.email.toLowerCase().includes(q) ||
+        member.phone.includes(q) ||
+        member.roleLabel.toLowerCase().includes(q) ||
+        member.branchName.toLowerCase().includes(q),
+    );
+  }, [staff, search]);
+
   const tabs =
     workspace.slug === "kho"
       ? [
-          { id: "primary" as const, label: `Cần soạn & giao (${filteredOrders.length})`, icon: Truck },
+          { id: "primary" as const, label: `Cần soạn & giao (${workspaceOrders.length})`, icon: Truck },
           { id: "secondary" as const, label: `Tồn kho chi nhánh (${inventory.length})`, icon: Warehouse },
           { id: "tertiary" as const, label: `Nhật ký xuất nhập (${auditLogs.length})`, icon: ClipboardList },
         ]
@@ -377,10 +475,12 @@ export function StaffWorkspaceConsole({
             { id: "tertiary" as const, label: "Đánh giá & Hỏi đáp", icon: MessageSquarePlus },
           ];
 
+  const hideParentSearch = workspace.slug === "cskh" && activeSubTab === "tertiary";
+
   return (
     <SectionCard
       title={`Bảng điều hành — ${workspace.title}`}
-      description="Kết nối trực tiếp PostgreSQL theo đúng vai trò và phạm vi chi nhánh được máy chủ xác minh."
+      description="Kết nối trực tiếp hệ thống theo đúng vai trò và phạm vi chi nhánh được máy chủ xác minh."
       className="mt-6"
       actions={
         <button
@@ -417,16 +517,18 @@ export function StaffWorkspaceConsole({
           })}
         </div>
 
-        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9c877a]" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm mã đơn, SĐT, SKU, khách hàng..."
-            className="w-full rounded-xl border border-[#e6d5c5] bg-white py-2 pl-8 pr-3 text-xs text-[#1e1b18] focus:border-[#b86b4b] focus:outline-none"
-          />
-        </div>
+        {!hideParentSearch && (
+          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9c877a]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Tìm mã đơn, SĐT, SKU, khách hàng..."
+              className="w-full rounded-xl border border-[#e6d5c5] bg-white py-2 pl-8 pr-3 text-xs text-[#1e1b18] focus:border-[#b86b4b] focus:outline-none"
+            />
+          </div>
+        )}
       </div>
 
       {error && (
@@ -558,24 +660,48 @@ export function StaffWorkspaceConsole({
                       )}
 
                       {(workspace.slug === "cskh" || workspace.slug === "cua-hang") &&
-                        order.status === "pending" && (
+                        order.status === "pending" &&
+                        (confirmCancelOrderId === order.id ? (
+                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px]">
+                            <span className="font-medium text-rose-800">
+                              Xác nhận hủy {order.orderCode}?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setConfirmCancelOrderId(null);
+                                void mutateOrder(order, {
+                                  status: "cancelled",
+                                  note:
+                                    noteDraftByOrder[order.id]?.trim() ||
+                                    "Hủy đơn theo yêu cầu khách hàng",
+                                });
+                              }}
+                              className="rounded-md bg-rose-700 px-2 py-0.5 font-semibold text-white transition hover:bg-rose-800 disabled:opacity-50"
+                            >
+                              Xác nhận hủy
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmCancelOrderId(null)}
+                              className="rounded-md border border-rose-200 bg-white px-2 py-0.5 font-medium text-[#5c493e] transition hover:bg-[#faf5f0]"
+                            >
+                              Giữ lại
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() =>
-                              void mutateOrder(order, {
-                                status: "cancelled",
-                                note:
-                                  noteDraftByOrder[order.id]?.trim() ||
-                                  "Hủy đơn theo yêu cầu khách hàng",
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 disabled:opacity-50"
+                            onClick={() => setConfirmCancelOrderId(order.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
                           >
                             <XCircle className="h-3.5 w-3.5" />
                             <span>Hủy đơn</span>
                           </button>
-                        )}
+                        ))}
                     </div>
                   </div>
 
@@ -654,122 +780,253 @@ export function StaffWorkspaceConsole({
           </div>
         )
       ) : activeSubTab === "secondary" && workspace.slug !== "cskh" ? (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#e6d5c5] text-[11px] uppercase text-[#7c685c]">
-                <th className="py-2 pr-3">SKU</th>
-                <th className="py-2 pr-3">Sản phẩm</th>
-                <th className="py-2 pr-3 text-right">Tổng</th>
-                <th className="py-2 pr-3 text-right">Đang giữ</th>
-                <th className="py-2 pr-3 text-right">Khả dụng</th>
-                {workspace.slug === "kho" && <th className="py-2">Điều chỉnh nhanh</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#efe2d4]">
-              {filteredInventory.map((item) => (
-                <tr key={item.sku}>
-                  <td className="py-2.5 pr-3 font-mono font-semibold text-[#3d2e24]">{item.sku}</td>
-                  <td className="py-2.5 pr-3">{item.productName}</td>
-                  <td className="py-2.5 pr-3 text-right">{item.totalStock}</td>
-                  <td className="py-2.5 pr-3 text-right text-amber-700">{item.reservedStock}</td>
-                  <td className="py-2.5 pr-3 text-right font-semibold">{item.availableStock}</td>
-                  {workspace.slug === "kho" && (
-                    <td className="py-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          value={stockDeltaBySku[item.sku] ?? ""}
-                          onChange={(e) =>
-                            setStockDeltaBySku((prev) => ({ ...prev, [item.sku]: e.target.value }))
-                          }
-                          placeholder="+10 / -2"
-                          className="w-20 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={stockReasonBySku[item.sku] ?? ""}
-                          onChange={(e) =>
-                            setStockReasonBySku((prev) => ({ ...prev, [item.sku]: e.target.value }))
-                          }
-                          placeholder="Lý do..."
-                          className="w-32 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-xs"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyId === item.sku}
-                          onClick={() => void adjustStock(item)}
-                          className="rounded-lg bg-[#3d2e24] px-2.5 py-1 text-[11px] font-semibold text-[#faf5f0] disabled:opacity-50"
-                        >
-                          Lưu
-                        </button>
-                      </div>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          {workspace.slug === "kho" && !userBranchId && branchOptions.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/70 px-3.5 py-2.5 text-xs">
+              <label
+                htmlFor="kho-admin-branch-select"
+                className="flex items-center gap-1.5 font-semibold text-[#3d2e24]"
+              >
+                <Warehouse className="h-3.5 w-3.5 text-[#b86b4b]" />
+                <span>Chi nhánh điều chỉnh tồn kho (Quản trị viên):</span>
+              </label>
+              <select
+                id="kho-admin-branch-select"
+                value={effectiveBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="rounded-xl border border-[#d8b89c] bg-white px-3 py-1.5 text-xs font-medium text-[#3d2e24] focus:border-[#b86b4b] focus:outline-none"
+              >
+                {branchOptions.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {filteredInventory.length === 0 ? (
+            <EmptyStateCard
+              icon={<Warehouse className="h-5 w-5" />}
+              title={
+                inventory.length === 0
+                  ? "Chưa có dữ liệu tồn kho"
+                  : "Không tìm thấy sản phẩm tồn kho khớp bộ lọc"
+              }
+              description={
+                inventory.length === 0
+                  ? "Danh sách tồn kho theo chi nhánh hiện đang trống."
+                  : "Thử điều chỉnh từ khóa SKU, tên sản phẩm hoặc thương hiệu."
+              }
+              action={
+                search.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="rounded-xl border border-[#e6d5c5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+                  >
+                    Xóa từ khóa
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#e6d5c5] text-[11px] uppercase text-[#7c685c]">
+                    <th className="py-2 pr-3">SKU</th>
+                    <th className="py-2 pr-3">Sản phẩm</th>
+                    <th className="py-2 pr-3 text-right">Tổng</th>
+                    <th className="py-2 pr-3 text-right">Đang giữ</th>
+                    <th className="py-2 pr-3 text-right">Khả dụng</th>
+                    {workspace.slug === "kho" && <th className="py-2">Điều chỉnh nhanh</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#efe2d4]">
+                  {filteredInventory.map((item) => (
+                    <tr key={item.sku}>
+                      <td className="py-2.5 pr-3 font-mono font-semibold text-[#3d2e24]">{item.sku}</td>
+                      <td className="py-2.5 pr-3">{item.productName}</td>
+                      <td className="py-2.5 pr-3 text-right">{item.totalStock}</td>
+                      <td className="py-2.5 pr-3 text-right text-amber-700">{item.reservedStock}</td>
+                      <td className="py-2.5 pr-3 text-right font-semibold">{item.availableStock}</td>
+                      {workspace.slug === "kho" && (
+                        <td className="py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              value={stockDeltaBySku[item.sku] ?? ""}
+                              onChange={(e) =>
+                                setStockDeltaBySku((prev) => ({ ...prev, [item.sku]: e.target.value }))
+                              }
+                              placeholder="+10 / -2"
+                              className="w-20 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={stockReasonBySku[item.sku] ?? ""}
+                              onChange={(e) =>
+                                setStockReasonBySku((prev) => ({ ...prev, [item.sku]: e.target.value }))
+                              }
+                              placeholder="Lý do..."
+                              className="w-32 rounded-lg border border-[#e6d5c5] bg-white px-2 py-1 text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyId === item.sku}
+                              onClick={() => void adjustStock(item)}
+                              className="rounded-lg bg-[#3d2e24] px-2.5 py-1 text-[11px] font-semibold text-[#faf5f0] disabled:opacity-50"
+                            >
+                              Lưu
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       ) : activeSubTab === "secondary" && workspace.slug === "cskh" ? (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#e6d5c5] text-[11px] uppercase text-[#7c685c]">
-                <th className="py-2 pr-3">Khách hàng</th>
-                <th className="py-2 pr-3">SĐT / Email</th>
-                <th className="py-2 pr-3">Hạng</th>
-                <th className="py-2 pr-3 text-right">Điểm</th>
-                <th className="py-2 text-right">Đơn / Tổng chi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#efe2d4]">
-              {filteredCustomers.map((c) => (
-                <tr key={c.id}>
-                  <td className="py-2.5 pr-3 font-semibold text-[#3d2e24]">{c.fullName}</td>
-                  <td className="py-2.5 pr-3">
-                    <div>{c.phone || "—"}</div>
-                    <div className="text-[11px] text-[#7c685c]">{c.email}</div>
-                  </td>
-                  <td className="py-2.5 pr-3">
-                    <StatusBadge tone="accent">{c.tier}</StatusBadge>
-                  </td>
-                  <td className="py-2.5 pr-3 text-right font-semibold">{c.loyaltyPoints}</td>
-                  <td className="py-2.5 text-right">
-                    {c.ordersCount} đơn · {formatMoney(c.totalSpent)}
-                  </td>
+        filteredCustomers.length === 0 ? (
+          <EmptyStateCard
+            icon={<Users className="h-5 w-5" />}
+            title={
+              customers.length === 0
+                ? "Chưa có hồ sơ khách hàng"
+                : "Không tìm thấy khách hàng khớp bộ lọc"
+            }
+            description={
+              customers.length === 0
+                ? "Hồ sơ khách hàng sẽ hiển thị tại đây khi hệ thống có tài khoản khách hàng."
+                : "Thử tìm lại theo họ tên, số điện thoại hoặc email."
+            }
+            action={
+              search.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="rounded-xl border border-[#e6d5c5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+                >
+                  Xóa từ khóa
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#e6d5c5] text-[11px] uppercase text-[#7c685c]">
+                  <th className="py-2 pr-3">Khách hàng</th>
+                  <th className="py-2 pr-3">SĐT / Email</th>
+                  <th className="py-2 pr-3">Hạng</th>
+                  <th className="py-2 pr-3 text-right">Điểm</th>
+                  <th className="py-2 text-right">Đơn / Tổng chi</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-[#efe2d4]">
+                {filteredCustomers.map((c) => (
+                  <tr key={c.id}>
+                    <td className="py-2.5 pr-3 font-semibold text-[#3d2e24]">{c.fullName}</td>
+                    <td className="py-2.5 pr-3">
+                      <div>{c.phone || "—"}</div>
+                      <div className="text-[11px] text-[#7c685c]">{c.email}</div>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <StatusBadge tone="accent">{c.tier}</StatusBadge>
+                    </td>
+                    <td className="py-2.5 pr-3 text-right font-semibold">{c.loyaltyPoints}</td>
+                    <td className="py-2.5 text-right">
+                      {c.ordersCount} đơn · {formatMoney(c.totalSpent)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
       ) : activeSubTab === "tertiary" && workspace.slug === "cskh" ? (
-        <AdminReviewsPanel />
+        <AdminReviewsPanel embedded />
       ) : workspace.slug === "kho" ? (
-        <div className="space-y-2">
-          {auditLogs.slice(0, 30).map((log) => (
-            <div
-              key={log.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#efe2d4] bg-[#faf5f0]/40 px-3 py-2 text-xs"
-            >
-              <div>
-                <span className="font-mono font-semibold text-[#3d2e24]">{log.sku}</span>{" "}
-                <span className={log.delta > 0 ? "font-bold text-emerald-700" : "font-bold text-rose-700"}>
-                  {log.delta > 0 ? `+${log.delta}` : log.delta}
-                </span>{" "}
-                <span className="text-[#6e5a4f]">
-                  ({log.previousStock} → {log.newStock}) · {log.reason}
-                </span>
+        filteredAuditLogs.length === 0 ? (
+          <EmptyStateCard
+            icon={<ClipboardList className="h-5 w-5" />}
+            title={
+              auditLogs.length === 0
+                ? "Chưa có nhật ký xuất nhập kho"
+                : "Không tìm thấy nhật ký khớp bộ lọc"
+            }
+            description={
+              auditLogs.length === 0
+                ? "Mọi điều chỉnh tồn kho sẽ được ghi nhận tự động tại đây."
+                : "Thử tìm theo SKU, lý do điều chỉnh, mã nhân viên hoặc chi nhánh."
+            }
+            action={
+              search.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="rounded-xl border border-[#e6d5c5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+                >
+                  Xóa từ khóa
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="space-y-2">
+            {filteredAuditLogs.slice(0, 30).map((log) => (
+              <div
+                key={log.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#efe2d4] bg-[#faf5f0]/40 px-3 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-mono font-semibold text-[#3d2e24]">{log.sku}</span>{" "}
+                  <span className={log.delta > 0 ? "font-bold text-emerald-700" : "font-bold text-rose-700"}>
+                    {log.delta > 0 ? `+${log.delta}` : log.delta}
+                  </span>{" "}
+                  <span className="text-[#6e5a4f]">
+                    ({log.previousStock} → {log.newStock}) · {log.reason}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#7c685c]">
+                  {log.staffCode} · {log.branchName}
+                </div>
               </div>
-              <div className="text-[11px] text-[#7c685c]">
-                {log.staffCode} · {log.branchName}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )
+      ) : filteredStaff.length === 0 ? (
+        <EmptyStateCard
+          icon={<Users className="h-5 w-5" />}
+          title={
+            staff.length === 0
+              ? "Chưa có nhân sự trong phạm vi cửa hàng"
+              : "Không tìm thấy nhân sự khớp bộ lọc"
+          }
+          description={
+            staff.length === 0
+              ? "Danh sách nhân sự chi nhánh hiện chưa có hồ sơ nào."
+              : "Thử tìm lại theo họ tên, vai trò, email, số điện thoại hoặc chi nhánh."
+          }
+          action={
+            search.trim() ? (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                className="rounded-xl border border-[#e6d5c5] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3d2e24] transition hover:bg-[#faf5f0]"
+              >
+                Xóa từ khóa
+              </button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {staff.map((member) => (
+          {filteredStaff.map((member) => (
             <div
               key={member.id}
               className="rounded-xl border border-[#e6d5c5] bg-[#faf5f0]/40 p-3.5 text-xs"

@@ -1,16 +1,22 @@
+"use client";
+
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Building2,
   Headphones,
   Layers3,
   LockKeyhole,
+  LogOut,
   ShieldCheck,
   Store,
   UserCheck,
   Warehouse,
 } from "lucide-react";
-import type { AuthSessionUser } from "@/lib/auth";
+import { clearAuthSession, type AuthSessionUser } from "@/lib/auth";
+import { logoutProviderSession } from "@/lib/session-capabilities";
 import {
   STAFF_WORKSPACES,
   canViewStaffWorkspace,
@@ -28,6 +34,64 @@ import {
   StatusBadge,
 } from "@/components/sites/nari/portal/portal-ui";
 import { StaffWorkspaceConsole } from "@/components/sites/nari/staff-workspace-console";
+
+const emptySubscribe = () => () => {};
+
+function useIsClient(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
+
+const LOGOUT_BTN_CLASS =
+  "inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-60";
+
+function StaffLogoutButtonClient() {
+  const router = useRouter();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutProviderSession();
+    } catch {
+      // Ignore if session is already signed out
+    }
+    clearAuthSession();
+    router.push("/dang-nhap");
+    router.refresh();
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={loggingOut}
+      onClick={() => {
+        void handleLogout();
+      }}
+      className={LOGOUT_BTN_CLASS}
+    >
+      <LogOut className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">{loggingOut ? "Đang thoát..." : "Đăng xuất"}</span>
+    </button>
+  );
+}
+
+function StaffLogoutButton() {
+  const isClient = useIsClient();
+  if (!isClient) {
+    return (
+      <button type="button" className={LOGOUT_BTN_CLASS}>
+        <LogOut className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Đăng xuất</span>
+      </button>
+    );
+  }
+  return <StaffLogoutButtonClient />;
+}
 
 function getWorkspaceNavIcon(slug: StaffWorkspace["slug"]): BackofficeNavItem["icon"] {
   switch (slug) {
@@ -91,6 +155,22 @@ export function StaffWorkspaceView({
         })),
       ],
     },
+    ...(liveOpsEnabled
+      ? [
+          {
+            title: "Hệ thống",
+            items: [
+              {
+                id: "admin-erp",
+                label: "Quản trị ERP",
+                href: "/quan-tri",
+                icon: "dashboard" as const,
+                active: false,
+              },
+            ],
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -100,6 +180,7 @@ export function StaffWorkspaceView({
       roleLabel={session.roleLabel}
       branchLabel={branchScope}
       navGroups={navGroups}
+      topbarActions={<StaffLogoutButton />}
     >
       <PortalPageHeader
         title={workspace?.title ?? "Cổng làm việc nhân viên"}
@@ -194,7 +275,11 @@ export function StaffWorkspaceView({
       </section>
 
       {workspace && liveOpsEnabled && (
-        <StaffWorkspaceConsole workspace={workspace} userBranchId={session.branchId} />
+        <StaffWorkspaceConsole
+          key={workspace.slug}
+          workspace={workspace}
+          userBranchId={session.branchId}
+        />
       )}
 
       {workspace && !liveOpsEnabled && (
@@ -215,7 +300,7 @@ export function StaffWorkspaceView({
                 className="flex flex-col justify-between rounded-2xl border border-[#e6d5c5] bg-[#faf5f0]/50 p-4"
               >
                 <div>
-                  <h3 className="text-sm font-semibold text-[#3d2e24]">{task}</h3>
+                  <h3 className="font-sans text-sm font-semibold text-[#3d2e24]">{task}</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#6e5a4f]">
                     Chờ kích hoạt API nghiệp vụ theo phạm vi chi nhánh.
                   </p>
